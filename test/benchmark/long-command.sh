@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
-# Usage: bash --noprofile --norc test/benchmark/long-command.sh BASELINE_BLE_SH CANDIDATE_BLE_SH
+# Usage: bash --noprofile --norc test/benchmark/long-command.sh BASELINE_BLE_SH CANDIDATE_BLE_SH [--check-only]
 # Runs in a disposable home with no shell or ble.sh configuration.
 
 if [[ $1 == --worker ]]; then
   source "$2" --lib || exit 1
   ble-import lib/core-syntax
   cd "$3" || exit 1
+
+  function update-line {
+    local text=$1 beg=$2 end=$3 end0=$4 x=0 y=0
+    ble/textmap#update-dirty-range "$beg" "$end" "$end0"
+    COLUMNS=${5:-80} ble/textmap#update "$text" "${6-}"
+    ble/syntax/parse "$text" '' "$beg" "$end" "$end0"
+    local HIGHLIGHT_BUFF HIGHLIGHT_UMIN HIGHLIGHT_UMAX
+    ble/highlight/layer/update "$text" '' "$beg" "$end" "$end0"
+    IFS= builtin eval 'ret="${'"$HIGHLIGHT_BUFF"'[*]}"'
+  }
 
   if [[ $4 == check ]]; then
     for mode in default disabled zero; do
@@ -44,10 +54,68 @@ if [[ $1 == --worker ]]; then
       done
       builtin unset perf_cache_INITIALIZED
     done
+    for text in 'foo a $(bar b c) d; echo e f' 'if true; then echo a b; fi' \
+      'x=a foo b >file c' 'foo a | bar b c' 'echo $(echo $(echo x) y) z' \
+      'for x in a b; do echo $x; done' 'foo ${a:-b} $(c d) e' \
+      'echo $(foo a b' 'f() { echo a; }; f b c' 'declare a=1 b=2' \
+      'echo a <(bar b c) d' 'case x in a) echo b c;; esac'; do
+      ble/syntax/initialize-vars
+      ble/syntax/parse "$text" ''
+      for ((j=0;j<${#_ble_syntax_tree[@]};j++)); do
+        [[ ${_ble_syntax_tree[j]} ]] || continue
+        ble/string#split-words fields "${_ble_syntax_tree[j]}"
+        for ((k=0;k<${#fields[@]};k+=_ble_syntax_TREE_WIDTH)); do
+          if ble/syntax:bash/extract-command-by-noderef "$((j+1)):$k" treeinfo; then
+            declare -p comp_words tree_words comp_line comp_point comp_cword
+          fi
+        done
+      done
+    done
+
+    for cols in 5 80; do
+      for opts in '' relative; do (
+        ble/syntax/initialize-vars
+        old=
+        for text in 'abc def' $'abc\n\tdef\177\001' '中文 hello 世界' \
+          'ábc 日本語' '😀 ascii 👩‍💻 emoji' 'abcdefghijklmnopqrstuvwxyz' ''; do
+          update-line "$text" 0 "${#text}" "${#old}" "$cols" "$opts"
+          printf '%s\0' "$ret"
+          declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+          old=$text
+        done
+        printf -v text '%500s' ''; text=${text// /x}
+        update-line "$text" 0 "${#text}" 0 "$cols" "$opts"
+        new=${text:0:250}a${text:250}
+        update-line "$new" 250 251 250 "$cols" "$opts"
+        printf '%s\0' "$ret"
+        declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+      ); done
+    done
     exit 0
   fi
 
   TIMEFORMAT='%3R'
+  if [[ $4 == live ]]; then
+    for kind in literal words unique; do (
+      printf -v payload '%5000s' ''; payload=${payload// /x}
+      case $kind in
+        literal) text="echo '$payload'" ;;
+        words) text="echo ${payload//xxxxx/word }" ;;
+        unique) text=echo; for ((j=0;j<1000;j++)); do text="$text w$j"; done ;;
+      esac
+      printf 'paste-%s\t%s\t0\t' "$kind" "${#text}"
+      { time update-line "$text" 0 "${#text}" 0; } 2>&1
+      for pos in "$(( ${#text}/2 ))" "${#text}"; do
+        changed=${text:0:pos}X${text:pos}
+        for ((sample=0;sample<3;sample++)); do
+          printf 'edit-%s-at-%s\t%s\t%s\t' "$kind" "$pos" "${#text}" "$sample"
+          { time update-line "$changed" "$pos" "$((pos+1))" "$pos"; } 2>&1
+          update-line "$text" "$pos" "$pos" "$((pos+1))"
+        done
+      done
+    ); done
+    exit 0
+  fi
   for n in 1000 5000; do
     printf -v payload '%*s' "$n" ''; payload=${payload// /x}
     for kind in literal words unique; do
@@ -65,8 +133,8 @@ if [[ $1 == --worker ]]; then
   exit 0
 fi
 
-if (($# != 2)); then
-  printf 'Usage: %s BASELINE_BLE_SH CANDIDATE_BLE_SH\n' "$0" >&2
+if (($# < 2 || $# > 3)) || [[ $# == 3 && $3 != --check-only ]]; then
+  printf 'Usage: %s BASELINE_BLE_SH CANDIDATE_BLE_SH [--check-only]\n' "$0" >&2
   exit 2
 fi
 set -e
@@ -95,9 +163,11 @@ printf 'Bash %s, awk %s\n' "$BASH_VERSION" "$(command -v awk)"
 run baseline "$baseline" check > "$scratch/ref"
 run candidate "$candidate" check > "$scratch/got"
 cmp "$scratch/ref" "$scratch/got"
-printf 'PASS: byte-identical highlighted output\n'
+printf 'PASS: identical highlight, command extraction and layout\n'
+[[ ${3-} == --check-only ]] && exit 0
 for version in baseline candidate; do
   case $version in baseline) build=$baseline;; candidate) build=$candidate;; esac
   printf '\n%s\ncase\tchars\tsample\tseconds\n' "$version"
   run "$version" "$build" bench
+  run "$version" "$build" live
 done
