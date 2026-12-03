@@ -5410,6 +5410,61 @@ function ble/syntax/parse/shift.method2 {
   ble/syntax/parse/shift.impl2/.shift-until "$j2" # 未処理部分
 }
 
+# Flat commands have no nested state to skip. Adjust their relative offsets
+# in a batch, returning only the records that actually change.
+function ble/syntax/parse/shift.flat {
+  local oldlen=${#_ble_syntax_text} nested updates
+  [[ $_ble_syntax_lang == bash ]] && ((j2>0&&oldlen-j2>=256)) || return 1
+  IFS= builtin eval 'nested="${_ble_syntax_nest[*]}"'
+  [[ ! $nested ]] || return 1
+
+  # Only accept the flat, single-node format. The output is data, not shell
+  # code; no input text is evaluated by Bash.
+  updates=$(
+    {
+      printf '%s\n' S "${_ble_syntax_stat[@]:j2}" T "${_ble_syntax_tree[@]:j2-1}"
+    } | LC_ALL=C ble/bin/awk -v start="$j2" -v last="$oldlen" \
+      -v beg="$beg" -v end0="$end0" -v delta="$shift" '
+      function offset(v, p,   b) {
+        if (v<0) return v
+        b=p-v
+        if (b<beg) return v+delta
+        if (b<end0) return v-end0+b
+        return v
+      }
+      $0=="S" { kind="S"; p=start-1; next }
+      $0=="T" { if (kind!="S" || p!=last) exit 1; kind="T"; p=start-1; next }
+      {
+        p++
+        if (p>last) exit 1
+        if (NF==0) next
+        old=$0
+        if (kind=="S") {
+          if (NF!=8 || $4>=0 || $7!="none") exit 1
+          $2=offset($2,p); $4=offset($4,p); $5=offset($5,p); $6=offset($6,p)
+        } else if (kind=="T") {
+          if (NF!=5 || $1!~/^[0-9]+$/ || $3>=0) exit 1
+          dirty=($1~/^[0-9]$/ && $2>=0 && p-$2<=end0)
+          $2=offset($2,p); $3=offset($3,p); $4=offset($4,p)
+          if (dirty) { $5="-"; print "W",p }
+        } else exit 1
+        if ($0!=old) print kind,p,$0
+      }
+      END { if (kind!="T" || p!=last) exit 1 }
+    '
+  ) || return 1
+
+  local kind pos value
+  while IFS=' ' read -r kind pos value; do
+    case $kind in
+    (S) _ble_syntax_stat[pos]=$value ;;
+    (T) _ble_syntax_tree[pos-1]=$value ;;
+    (W) ble/syntax/parse/touch-updated-word "$pos" ;;
+    esac
+  done <<< "$updates"
+  return 0
+}
+
 ## @var[in] i1,i2,j2,iN
 ## @var[in] beg,end,end0,shift
 function ble/syntax/parse/shift {
@@ -5417,7 +5472,9 @@ function ble/syntax/parse/shift {
   #   shift 実行する必要がある。
 
   # ble/syntax/parse/shift.method1 # 直接探索
-  ble/syntax/parse/shift.method2 # tree-enumerate による skip
+  if [[ $bleopt_syntax_debug ]] || ! ble/syntax/parse/shift.flat; then
+    ble/syntax/parse/shift.method2 # tree-enumerate による skip
+  fi
 
   if ((shift!=0)); then
     # 更新範囲の shift
