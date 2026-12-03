@@ -5219,10 +5219,16 @@ function ble/syntax/vanishing-word/register {
   local beg=$3 end=$4 lbeg=$5 lend=$6
   (((beg<=0)&&(beg=1)))
 
-  local node i nofs
-  for ((i=end;i>=beg;i--)); do
-    builtin eval "node=(\${$tree_array[tofs+i-1]})"
-    ((${#node[@]})) || continue
+  ((end>=beg)) || return 0
+  local -a entries node
+  builtin eval 'entries=("${'"$tree_array"'[@]:tofs+beg-1:end-beg+1}")'
+  local IFS= entry
+  [[ ${entries[*]} ]] || return 0
+  local i nofs
+  for ((i=beg;i<=end;i++)); do
+    entry=${entries[i-beg]}
+    [[ $entry ]] || continue
+    ble/string#split-words node "$entry"
     for ((nofs=0;nofs<${#node[@]};nofs+=_ble_syntax_TREE_WIDTH)); do
       local wtype=${node[nofs]} wlen=${node[nofs+1]}
       local wbeg=$((wlen<0?wlen:i-wlen)) wend=$i
