@@ -7893,21 +7893,11 @@ function ble/progcolor {
 function ble/highlight/layer:syntax/touch-range {
   ble/syntax/urange#update '' "$@"
 }
-function ble/highlight/layer:syntax/fill {
-  local _ble_local_script='
-    local iNAME=0 i1NAME=$2 i2NAME=$3
-    for ((iNAME=i1NAME;iNAME<i2NAME;iNAME++)); do
-      NAME[iNAME]=$4
-    done
-  '; builtin eval -- "${_ble_local_script//NAME/$1}"
-}
-
 _ble_highlight_layer_syntax_VARNAMES=(
   _ble_highlight_layer_syntax_buff
   _ble_highlight_layer_syntax_active
   _ble_highlight_layer_syntax1_table
   _ble_highlight_layer_syntax2_table
-  _ble_highlight_layer_syntax3_list
   _ble_highlight_layer_syntax3_table)
 function ble/highlight/layer:syntax/initialize-vars {
   # Note (#D2000): core-syntax は遅延ロードされるので layter/update/shift 対象
@@ -7918,7 +7908,6 @@ function ble/highlight/layer:syntax/initialize-vars {
   _ble_highlight_layer_syntax1_table=("${_ble_array_prototype[@]::prev_iN}")
   _ble_highlight_layer_syntax2_table=()
   _ble_highlight_layer_syntax3_table=() # sparse error colors
-  _ble_highlight_layer_syntax3_list=()
 }
 ble/highlight/layer:syntax/initialize-vars
 
@@ -8144,31 +8133,32 @@ function ble/highlight/layer:syntax/update-word-table {
 
   # (3) 色配列に登録
   ble/highlight/layer:syntax/word/.apply-attribute 0 "$iN" d # clear word color
-  local TE_i
-  for ((TE_i=_ble_syntax_word_umax;TE_i>=_ble_syntax_word_umin;)); do
-    if ((TE_i>0)) && [[ ${_ble_syntax_tree[TE_i-1]} ]]; then
-      local -a node
-      ble/string#split-words node "${_ble_syntax_tree[TE_i-1]}"
+  local -a keys=("${!_ble_syntax_tree[@]}")
+  local TE_i ret index limit=$_ble_syntax_word_umax
+  ble/syntax/.lower-bound "$limit"
+  for ((index=ret;index>0;)); do
+    ((TE_i=keys[--index]+1))
+    ((TE_i>=_ble_syntax_word_umin)) || break
+    ((TE_i<=limit)) && [[ ${_ble_syntax_tree[TE_i-1]} ]] || continue
+    local -a node
+    ble/string#split-words node "${_ble_syntax_tree[TE_i-1]}"
 
-      local wlen=${node[1]}
-      local wbeg=$((TE_i-wlen)) wend=$TE_i
+    local wlen=${node[1]}
+    local wbeg=$((TE_i-wlen)) wend=$TE_i
 
-      if [[ ${node[0]} =~ ^[0-9]+$ ]]; then
-        local attr=${node[4]}
-        ble/highlight/layer:syntax/word/.apply-attribute "$wbeg" "$wend" "$attr"
-      fi
-
-      local tclen=${node[2]}
-      if ((tclen>=0)); then
-        local tchild=$((TE_i-tclen))
-        local tree= TE_nofs=0 proc_children=ble/highlight/layer:syntax/word/.proc-childnode
-        ble/syntax/tree-enumerate-children "$proc_children"
-      fi
-
-      ((TE_i=wbeg))
-    else
-      ((TE_i--))
+    if [[ ${node[0]} =~ ^[0-9]+$ ]]; then
+      local attr=${node[4]}
+      ble/highlight/layer:syntax/word/.apply-attribute "$wbeg" "$wend" "$attr"
     fi
+
+    local tclen=${node[2]}
+    if ((tclen>=0)); then
+      local tchild=$((TE_i-tclen))
+      local tree= TE_nofs=0 proc_children=ble/highlight/layer:syntax/word/.proc-childnode
+      ble/syntax/tree-enumerate-children "$proc_children"
+    fi
+
+    limit=$wbeg
   done
   ((color_umin>=0)) && ble/highlight/layer:syntax/touch-range "$color_umin" "$color_umax"
 
@@ -8179,32 +8169,19 @@ function ble/highlight/layer:syntax/update-error-table/set {
   local i1=$1 i2=$2 g=$3
   if ((i1<i2)); then
     ble/highlight/layer:syntax/touch-range "$i1" "$i2"
-    ble/highlight/layer:syntax/fill _ble_highlight_layer_syntax3_table "$i1" "$i2" "$g"
-    _ble_highlight_layer_syntax3_list[${#_ble_highlight_layer_syntax3_list[@]}]="$i1 $i2 $g"
+    ble/array#fill-range _ble_highlight_layer_syntax3_table "$i1" "$i2" "$g"
   fi
 }
 function ble/highlight/layer:syntax/update-error-table {
-  # Errors are recomputed below. Only the old ranges need shifting for redraw.
-  _ble_highlight_layer_syntax3_table=()
-
-  # clear old errors
-  #   shift の前の方が簡単に更新できるが、
-  #   umin umax を更新する為に shift の後で処理する。
-  local j=0 jN=${#_ble_highlight_layer_syntax3_list[*]}
-  if ((jN)); then
-    for ((j=0;j<jN;j++)); do
-      local -a range
-      ble/string#split-words range "${_ble_highlight_layer_syntax3_list[j]}"
-
-      local a=${range[0]} b=${range[1]}
-      ((a>=DMAX0?(a+=DMAX-DMAX0):(a>=DMIN&&(a=DMIN)),
-        b>=DMAX0?(b+=DMAX-DMAX0):(b>=DMIN&&(b=DMIN))))
-      if ((a<b)); then
-        ble/highlight/layer:syntax/touch-range "$a" "$b"
-      fi
-    done
-    _ble_highlight_layer_syntax3_list=()
+  # Old error colors only contribute their shifted redraw bounds.
+  local -a keys=("${!_ble_highlight_layer_syntax3_table[@]}")
+  if ((${#keys[@]})); then
+    local a=${keys[0]} b=$((keys[${#keys[@]}-1]+1))
+    ((a>=DMAX0?(a+=DMAX-DMAX0):(a>=DMIN&&(a=DMIN)),
+      b>=DMAX0?(b+=DMAX-DMAX0):(b>=DMIN&&(b=DMIN))))
+    ble/highlight/layer:syntax/touch-range "$a" "$b"
   fi
+  _ble_highlight_layer_syntax3_table=()
 
   # set errors
   if ((iN>0)) && [[ ${_ble_syntax_stat[iN]} ]]; then
@@ -8257,25 +8234,16 @@ function ble/highlight/layer:syntax/render-runs {
       printf '%s\n' L1 "${_ble_highlight_layer_syntax1_table[@]:umin:n}" \
         K "${!_ble_highlight_layer_syntax2_table[@]}" \
         V "${_ble_highlight_layer_syntax2_table[@]}" \
-        E "${_ble_highlight_layer_syntax3_list[@]}"
+        K "${!_ble_highlight_layer_syntax3_table[@]}" \
+        V "${_ble_highlight_layer_syntax3_table[@]}"
     } | LC_ALL=C ble/bin/awk -v n="$n" -v start="$umin" -v initial="g${g:-0}" -v previous="g${gprev:-0}" '
       $0=="L1" { section=1; i=0; next }
       $0=="K" { section=2; i=0; next }
       $0=="V" { section=3; i=0; next }
-      $0=="E" { section=4; next }
       section==2 { keys[i++]=$0-start; next }
       section==3 {
         j=keys[i++]
         if (0<=j && j<n) colors[j]="g" $0
-        next
-      }
-      section==4 {
-        if (NF==3) {
-          a=$1-start; b=$2-start
-          if (a<0) a=0
-          if (b>n) b=n
-          for (j=a; j<b; j++) colors[j]="g" $3
-        }
         next
       }
       {
