@@ -1507,7 +1507,6 @@ _ble_syntax_bash_simple_eval_hash=
 ##   @var[in,out] _ble_syntax_bash_simple_eval
 function ble/syntax:bash/simple-word/eval/.cache-clear {
   ble/gdict#clear _ble_syntax_bash_simple_eval
-  ble/gdict#clear _ble_syntax_bash_simple_eval_full
 }
 ## @fn ble/syntax:bash/simple-word/eval/.cache-update
 ##   @var[in,out] _ble_syntax_bash_simple_eval
@@ -1524,20 +1523,22 @@ function ble/syntax:bash/simple-word/eval/.cache-update {
 ##   @var[in,out] _ble_syntax_bash_simple_eval
 function ble/syntax:bash/simple-word/eval/.cache-save {
   ((ext==148||ext==142)) && return 0
-  local ret; ble/string#quote-words "$3"
-  ble/gdict#set _ble_syntax_bash_simple_eval "$1" "ext=$2 count=$(($#-2)) ret=$ret"
   local ret; ble/string#quote-words "${@:3}"
-  ble/gdict#set _ble_syntax_bash_simple_eval_full "$1" "ext=$2 count=$(($#-2)) ret=($ret)"
+  ble/gdict#set _ble_syntax_bash_simple_eval "$1" "ext=$2 count=$(($#-2)); set -- $ret"
 }
+
 ## @fn ble/syntax:bash/simple-word/eval/.cache-load word opts
 function ble/syntax:bash/simple-word/eval/.cache-load {
   ext= ret=
-  if [[ :$2: == *:single:* ]]; then
-    ble/gdict#get _ble_syntax_bash_simple_eval "$1" || return 1
-  else
-    ble/gdict#get _ble_syntax_bash_simple_eval_full "$1" || return 1
-  fi
+  local single=
+  [[ :$2: == *:single:* ]] && single=1
+  ble/gdict#get _ble_syntax_bash_simple_eval "$1" || return 1
   builtin eval -- "$ret"
+  if [[ $single ]]; then
+    ret=${1-}
+  else
+    ret=("$@")
+  fi
   return 0
 }
 

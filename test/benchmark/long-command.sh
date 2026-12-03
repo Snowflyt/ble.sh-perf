@@ -29,6 +29,21 @@ if [[ $1 == --worker ]]; then
   }
 
   if [[ $4 == check ]]; then
+    # The single-result and full-result calls share the same cache.
+    (
+      shopt -s nullglob
+      for word in literal 'file*' 'missing-*' '""' '"space file"' 'a{b,c}' 'x\ y'; do
+        for mode in full single full single; do
+          ret=() count=
+          opts=cached:count
+          [[ $mode == single ]] && opts=$opts:single
+          ble/syntax:bash/simple-word/eval "$word" "$opts"
+          printf '%s %s %s %s\0' "$word" "$mode" "$?" "$count"
+          printf '<%q>' "${ret[@]}"
+          printf '\0'
+        done
+      done
+    )
     for mode in default disabled zero; do
       case $mode in
         default) bleopt highlight_filename=1 highlight_eval_word_limit=200 ;;
