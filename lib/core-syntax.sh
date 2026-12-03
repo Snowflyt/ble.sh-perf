@@ -7662,14 +7662,15 @@ function ble/progcolor/highlight-filename.wattr {
   local p0=$1 p1=$2
   if ((p0<p1)) && [[ $bleopt_highlight_filename ]]; then
     local wtxt=${text:p0:p1-p0}
-    # A literal basename cannot expand into a separated path. Evaluate it
-    # once to preserve the word cache and limit semantics, then color its type.
+    # A literal basename has no path components to color separately.
     if ((wtype==CTX_ARGI||wtype==CTX_ARGEI)) &&
       [[ $wtxt != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-]* ]]; then
       local ret count
       if ble/syntax:bash/simple-word/eval "$wtxt" "count:$highlight_eval_opts"; then
-        local path=("$ret") spec=("$wtxt")
-        ble/progcolor/highlight-filename/.pathspec-by-name.wattr "$ret"
+        local g
+        ble/syntax/highlight/getg-from-filename "$ret"
+        ble/progcolor/wattr#setg "$p0" "${g:-d}"
+        [[ $g ]] && ble/progcolor/wattr#setg "$p1" d
         return 0
       fi
     fi
