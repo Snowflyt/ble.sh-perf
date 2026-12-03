@@ -1807,22 +1807,35 @@ function ble/highlight/layer:plain/update/.getch {
   fi
 }
 
+# Printable ASCII needs neither character decoding nor control representation.
+# The C locale also makes substring indexing byte-based.
+function ble/highlight/layer:plain/update/.ascii {
+  local LC_ALL=C i
+  [[ $text != *[!' '-'~']* ]] || return 1
+  for ((i=DMIN;i<DMAX;i++)); do
+    _ble_highlight_layer_plain_buff[i]=${text:i:1}
+  done
+  return 0
+}
+
 ## @fn ble/highlight/layer:<layerName>/update text pbuff
 function ble/highlight/layer:plain/update {
   if ((DMIN>=0)); then
     ble/highlight/layer/update/shift _ble_highlight_layer_plain_buff
 
     local i text=$1 ch
-    local it=${bleopt_tab_width:-$_ble_term_it}
-    for ((i=DMIN;i<DMAX;i++)); do
-      ch=${text:i:1}
+    if ! ((DMAX-DMIN>=32)) || ! ble/highlight/layer:plain/update/.ascii; then
+      local it=${bleopt_tab_width:-$_ble_term_it}
+      for ((i=DMIN;i<DMAX;i++)); do
+        ch=${text:i:1}
 
-      # LC_COLLATE for cygwin collation
-      local LC_ALL= LC_COLLATE=C
-      ble/highlight/layer:plain/update/.getch
+        # LC_COLLATE for cygwin collation
+        local LC_ALL= LC_COLLATE=C
+        ble/highlight/layer:plain/update/.getch
 
-      _ble_highlight_layer_plain_buff[i]=$ch
-    done
+        _ble_highlight_layer_plain_buff[i]=$ch
+      done
+    fi
   fi
 
   PREV_BUFF=_ble_highlight_layer_plain_buff
