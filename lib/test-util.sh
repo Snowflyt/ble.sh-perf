@@ -2,7 +2,7 @@
 
 ble-import lib/core-test
 
-ble/test/start-section 'ble/util' 1331
+ble/test/start-section 'ble/util' 1332
 
 # bleopt
 
@@ -166,6 +166,15 @@ ble/test ble/util/setexit 255 exit=255
            stdout='name=one x= y=A count=1 data=(Q)' \
            stdout='name=1 x=2 y=3 count=4 data=(aa bb cc dd)' \
            stdout='name=one x= y=A count=1 data=(Q)'
+)
+
+# Restore indices from the saved array, regardless of the current shape.
+(
+  data=([2]=two [9]=nine)
+  ble/util/save-vars saved_ data
+  data=(a b)
+  ble/util/restore-vars saved_ data
+  ble/test code:'ret="${!data[*]}:${data[*]}"' ret='2 9:two nine'
 )
 
 # ble/variable#get-attr

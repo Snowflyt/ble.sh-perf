@@ -447,7 +447,7 @@ function ble/util/restore-vars {
   local __ble_name __ble_prefix=$1; shift
   for __ble_name; do
     if ble/is-array "$__ble_prefix$__ble_name"; then
-      if ble/array#is-sparse "$__ble_name"; then
+      if ble/array#is-sparse "$__ble_prefix$__ble_name"; then
         ble/idict#copy "$__ble_name" "$__ble_prefix$__ble_name"
       else
         # Note: bash-4.2 以下では set -u で空配列に対する "${arr[@]}" が失敗す
