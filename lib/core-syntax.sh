@@ -8083,7 +8083,7 @@ function ble/highlight/layer:syntax/update {
     local ret
     for ((i=umin;i<=umax;i++)); do
       local ch=${_ble_highlight_layer_plain_buff[i]}
-      ble/highlight/layer:syntax/getg "$i"
+      g=${_ble_highlight_layer_syntax3_table[i]:-${_ble_highlight_layer_syntax2_table[i]:-${_ble_highlight_layer_syntax1_table[i]:-$g}}}
       [[ $g ]] || ble/highlight/layer/update/getg "$i"
       if ((gprev!=g)); then
         ble/color/g2sgr "$g"
