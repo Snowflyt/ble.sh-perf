@@ -17,6 +17,17 @@ if [[ $1 == --worker ]]; then
     IFS= builtin eval 'ret="${'"$HIGHLIGHT_BUFF"'[*]}"'
   }
 
+  # Missing and empty records are equivalent in the sparse parser/color tables.
+  function dump-nonempty {
+    local name=$1 index value
+    builtin eval '
+      for index in "${!'$1'[@]}"; do
+        value=${'$1'[index]}
+        [[ $value ]] && printf "%s %s %q\n" "$name" "$index" "$value"
+      done'
+    return 0
+  }
+
   if [[ $4 == check ]]; then
     for mode in default disabled zero; do
       case $mode in
@@ -92,7 +103,8 @@ if [[ $1 == --worker ]]; then
         ble/syntax/parse "$text" ''
         changed=${text:0:pos}$replacement${text:pos+remove}
         ble/syntax/parse "$changed" '' "$pos" "$((pos+${#replacement}))" "$((pos+remove))"
-        declare -p _ble_syntax_stat _ble_syntax_tree _ble_syntax_nest _ble_syntax_attr \
+        dump-nonempty _ble_syntax_nest
+        declare -p _ble_syntax_stat _ble_syntax_tree _ble_syntax_attr \
           _ble_syntax_word_umin _ble_syntax_word_umax _ble_syntax_vanishing_word_umin \
           _ble_syntax_vanishing_word_umax _ble_syntax_attr_umin _ble_syntax_attr_umax
       done
@@ -110,17 +122,20 @@ if [[ $1 == --worker ]]; then
         ble/syntax/initialize-vars
         update-line "$text" 0 "${#text}" 0
         printf '%s\0' "$ret"
-        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
-          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax_buff
+        dump-nonempty _ble_highlight_layer_syntax2_table
+        dump-nonempty _ble_highlight_layer_syntax3_table
         new=${text:0:350}Z${text:350}
         update-line "$new" 350 351 350
         printf '%s\0' "$ret"
-        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
-          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax_buff
+        dump-nonempty _ble_highlight_layer_syntax2_table
+        dump-nonempty _ble_highlight_layer_syntax3_table
         update-line "$text" 350 350 351
         printf '%s\0' "$ret"
-        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
-          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax_buff
+        dump-nonempty _ble_highlight_layer_syntax2_table
+        dump-nonempty _ble_highlight_layer_syntax3_table
       ); done
     )
 
@@ -148,11 +163,12 @@ if [[ $1 == --worker ]]; then
 
   TIMEFORMAT='%3R'
   if [[ $4 == live ]]; then
-    for kind in literal words unique; do (
+    for kind in literal words unique files; do (
       printf -v payload '%5000s' ''; payload=${payload// /x}
       case $kind in
         literal) text="echo '$payload'" ;;
         words) text="echo ${payload//xxxxx/word }" ;;
+        files) text="echo ${payload//xxxxx/file }" ;;
         unique) text=echo; for ((j=0;j<1000;j++)); do text="$text w$j"; done ;;
       esac
       printf 'paste-%s\t%s\t0\t' "$kind" "${#text}"

@@ -5425,10 +5425,9 @@ function ble/syntax/parse/shift.method2 {
 # Flat commands have no nested state to skip. Adjust their relative offsets
 # in a batch, returning only the records that actually change.
 function ble/syntax/parse/shift.flat {
-  local oldlen=${#_ble_syntax_text} nested updates
+  local oldlen=${#_ble_syntax_text} updates
   [[ $_ble_syntax_lang == bash ]] && ((j2>0&&oldlen-j2>=256)) || return 1
-  IFS= builtin eval 'nested="${_ble_syntax_nest[*]}"'
-  [[ ! $nested ]] || return 1
+  ((${#_ble_syntax_nest[@]}==0)) || return 1
 
   # Only accept the flat, single-node format. The output is data, not shell
   # code; no input text is evaluated by Bash.
@@ -5633,12 +5632,20 @@ function ble/syntax/parse {
   local -a tail_syntax_stat tail_syntax_tree tail_syntax_nest tail_syntax_attr
   tail_syntax_stat=("${_ble_syntax_stat[@]:j2:iN-i2+1}")
   tail_syntax_tree=("${_ble_syntax_tree[@]:j2:iN-i2}")
-  tail_syntax_nest=("${_ble_syntax_nest[@]:j2:iN-i2}")
   tail_syntax_attr=("${_ble_syntax_attr[@]:j2:iN-i2}")
+
+  # Only nest openings have records; keep their character indices.
+  local ni
+  for ni in "${!_ble_syntax_nest[@]}"; do
+    ((ni<i1)) && continue
+    if ((ni>=j2)); then
+      tail_syntax_nest[ni-j2]=${_ble_syntax_nest[ni]}
+    fi
+    builtin unset -v '_ble_syntax_nest[ni]'
+  done
   ble/array#reserve-prototype "$iN"
   _ble_syntax_stat=("${_ble_syntax_stat[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 再開用データ
   _ble_syntax_tree=("${_ble_syntax_tree[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 単語
-  _ble_syntax_nest=("${_ble_syntax_nest[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 入れ子の親
   _ble_syntax_attr=("${_ble_syntax_attr[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 文脈・色とか
 
   ble/syntax:"$_ble_syntax_lang"/initialize-vars
@@ -5656,7 +5663,12 @@ function ble/syntax/parse {
         # 前回の解析と同じ状態になった時 → 残りは前回の結果と同じ
         _ble_syntax_stat=("${_ble_syntax_stat[@]::i}" "${tail_syntax_stat[@]:i-i2}")
         _ble_syntax_tree=("${_ble_syntax_tree[@]::i}" "${tail_syntax_tree[@]:i-i2}")
-        _ble_syntax_nest=("${_ble_syntax_nest[@]::i}" "${tail_syntax_nest[@]:i-i2}")
+        for ni in "${!_ble_syntax_nest[@]}"; do
+          ((ni>=i)) && builtin unset -v '_ble_syntax_nest[ni]'
+        done
+        for ni in "${!tail_syntax_nest[@]}"; do
+          ((ni+i2>=i)) && _ble_syntax_nest[ni+i2]=${tail_syntax_nest[ni]}
+        done
         _ble_syntax_attr=("${_ble_syntax_attr[@]::i}" "${tail_syntax_attr[@]:i-i2}")
         break
       fi
@@ -7872,8 +7884,8 @@ function ble/highlight/layer:syntax/initialize-vars {
   ble/array#reserve-prototype "$prev_iN"
   _ble_highlight_layer_syntax_buff=("${_ble_array_prototype[@]::prev_iN}")
   _ble_highlight_layer_syntax1_table=("${_ble_array_prototype[@]::prev_iN}")
-  _ble_highlight_layer_syntax2_table=("${_ble_array_prototype[@]::prev_iN}")
-  _ble_highlight_layer_syntax3_table=("${_ble_array_prototype[@]::prev_iN}") # errors
+  _ble_highlight_layer_syntax2_table=()
+  _ble_highlight_layer_syntax3_table=() # sparse error colors
   _ble_highlight_layer_syntax3_list=()
 }
 ble/highlight/layer:syntax/initialize-vars
@@ -7975,6 +7987,69 @@ function ble/highlight/layer:syntax/word/.update-attributes {
     ble/highlight/layer:syntax/word/.update-attributes/.proc
 }
 
+# Only explicitly colored characters have word-color entries.
+function ble/highlight/layer:syntax/word/.shift {
+  ((DMIN>=0&&${#_ble_highlight_layer_syntax2_table[@]})) || return 0
+  local delta=$((DMAX-DMAX0)) pos value
+  local -a positions=("${!_ble_highlight_layer_syntax2_table[@]}")
+  local last=${positions[${#positions[@]}-1]}
+  ((last>=DMIN)) || return 0
+
+  # For large sparse tables, build the shifted array from numeric records.
+  # Neither keys nor colors may contain any shell syntax.
+  if ((${#positions[@]}>=256)); then
+    local entries
+    if entries=$(
+      printf '%s\n' "${positions[@]}" V "${_ble_highlight_layer_syntax2_table[@]}" |
+        LC_ALL=C ble/bin/awk -v begin="$DMIN" -v end="$DMAX0" -v delta="$delta" '
+          $0=="V" { values=1; i=0; next }
+          !values {
+            if ($0 !~ /^[0-9]+$/) exit 1
+            keys[i++]=$0
+            next
+          }
+          {
+            if ($0 !~ /^[0-9]+$/ || !(i in keys)) exit 1
+            p=keys[i++]
+            if (p<begin) printf "[%d]=%s ",p,$0
+            else if (p>=end) printf "[%d]=%s ",p+delta,$0
+          }'
+    ); then
+      builtin eval "_ble_highlight_layer_syntax2_table=($entries)"
+      return 0
+    fi
+  fi
+
+  # Shift away from the source so that in-place updates do not overwrite it.
+  ((delta>0)) && ble/array#reverse positions
+  for pos in "${positions[@]}"; do
+    ((pos<DMIN)) && continue
+    if ((pos<DMAX0)); then
+      builtin unset -v '_ble_highlight_layer_syntax2_table[pos]'
+    elif ((delta)); then
+      value=${_ble_highlight_layer_syntax2_table[pos]}
+      builtin unset -v '_ble_highlight_layer_syntax2_table[pos]'
+      _ble_highlight_layer_syntax2_table[pos+delta]=$value
+    fi
+  done
+}
+
+function ble/highlight/layer:syntax/word/.clear {
+  ((${#_ble_highlight_layer_syntax2_table[@]})) || return 0
+  local pos
+  if (($2-$1>${#_ble_highlight_layer_syntax2_table[@]})); then
+    for pos in "${!_ble_highlight_layer_syntax2_table[@]}"; do
+      (($1<=pos&&pos<$2)) && builtin unset -v '_ble_highlight_layer_syntax2_table[pos]'
+    done
+  else
+    for ((pos=$1;pos<$2;pos++)); do
+      [[ ${_ble_highlight_layer_syntax2_table[pos]+set} ]] &&
+        builtin unset -v '_ble_highlight_layer_syntax2_table[pos]'
+    done
+  fi
+  return 0
+}
+
 ## @fn ble/highlight/layer:syntax/word/.apply-attribute wbeg wend wattr
 ##   @param[in] wbeg wend wattr
 function ble/highlight/layer:syntax/word/.apply-attribute {
@@ -7999,7 +8074,7 @@ function ble/highlight/layer:syntax/word/.apply-attribute {
       (((i=j)<wend)) || break
     done
   elif [[ $wattr == d ]]; then
-    ble/array#fill-range _ble_highlight_layer_syntax2_table "$wbeg" "$wend" ''
+    ble/highlight/layer:syntax/word/.clear "$wbeg" "$wend"
   fi
 }
 
@@ -8020,7 +8095,7 @@ function ble/highlight/layer:syntax/update-word-table {
   ble/highlight/layer:syntax/word/.update-attributes
 
   # (2) 色配列 shift
-  ble/highlight/layer/update/shift _ble_highlight_layer_syntax2_table
+  ble/highlight/layer:syntax/word/.shift
 
   # 2015-08-16 暫定 (本当は入れ子構造を考慮に入れたい)
   ble/syntax/wrange#update _ble_syntax_word_ "$_ble_syntax_vanishing_word_umin" "$_ble_syntax_vanishing_word_umax"
@@ -8028,16 +8103,7 @@ function ble/highlight/layer:syntax/update-word-table {
   _ble_syntax_vanishing_word_umin=-1 _ble_syntax_vanishing_word_umax=-1
 
   # (3) 色配列に登録
-  if ((color_umin>=0&&color_umax-color_umin>=256)); then
-    local clear_end=$((color_umax<iN?color_umax:iN))
-    ble/array#reserve-prototype "$((clear_end-color_umin))"
-    _ble_highlight_layer_syntax2_table=(
-      "${_ble_highlight_layer_syntax2_table[@]::color_umin}"
-      "${_ble_array_prototype[@]::clear_end-color_umin}"
-      "${_ble_highlight_layer_syntax2_table[@]:clear_end}")
-  else
-    ble/highlight/layer:syntax/word/.apply-attribute 0 "$iN" d # clear word color
-  fi
+  ble/highlight/layer:syntax/word/.apply-attribute 0 "$iN" d # clear word color
   local TE_i
   for ((TE_i=_ble_syntax_word_umax;TE_i>=_ble_syntax_word_umin;)); do
     if ((TE_i>0)) && [[ ${_ble_syntax_tree[TE_i-1]} ]]; then
@@ -8074,11 +8140,12 @@ function ble/highlight/layer:syntax/update-error-table/set {
   if ((i1<i2)); then
     ble/highlight/layer:syntax/touch-range "$i1" "$i2"
     ble/highlight/layer:syntax/fill _ble_highlight_layer_syntax3_table "$i1" "$i2" "$g"
-    _ble_highlight_layer_syntax3_list[${#_ble_highlight_layer_syntax3_list[@]}]="$i1 $i2"
+    _ble_highlight_layer_syntax3_list[${#_ble_highlight_layer_syntax3_list[@]}]="$i1 $i2 $g"
   fi
 }
 function ble/highlight/layer:syntax/update-error-table {
-  ble/highlight/layer/update/shift _ble_highlight_layer_syntax3_table
+  # Errors are recomputed below. Only the old ranges need shifting for redraw.
+  _ble_highlight_layer_syntax3_table=()
 
   # clear old errors
   #   shift の前の方が簡単に更新できるが、
@@ -8093,16 +8160,11 @@ function ble/highlight/layer:syntax/update-error-table {
       ((a>=DMAX0?(a+=DMAX-DMAX0):(a>=DMIN&&(a=DMIN)),
         b>=DMAX0?(b+=DMAX-DMAX0):(b>=DMIN&&(b=DMIN))))
       if ((a<b)); then
-        ble/highlight/layer:syntax/fill _ble_highlight_layer_syntax3_table "$a" "$b" ''
         ble/highlight/layer:syntax/touch-range "$a" "$b"
       fi
     done
     _ble_highlight_layer_syntax3_list=()
   fi
-
-  # この実装では毎回全てのエラーを設定するので
-  # 実は下の様にすれば良いだけ…
-  #_ble_highlight_layer_syntax3_table=()
 
   # set errors
   if ((iN>0)) && [[ ${_ble_syntax_stat[iN]} ]]; then
@@ -8153,10 +8215,29 @@ function ble/highlight/layer:syntax/render-runs {
   transitions=$(
     {
       printf '%s\n' L1 "${_ble_highlight_layer_syntax1_table[@]:umin:n}" \
-        L2 "${_ble_highlight_layer_syntax2_table[@]:umin:n}" \
-        L3 "${_ble_highlight_layer_syntax3_table[@]:umin:n}"
-    } | LC_ALL=C ble/bin/awk -v n="$n" -v initial="g${g:-0}" -v previous="g${gprev:-0}" '
-      /^L[123]$/ { i=0; next }
+        K "${!_ble_highlight_layer_syntax2_table[@]}" \
+        V "${_ble_highlight_layer_syntax2_table[@]}" \
+        E "${_ble_highlight_layer_syntax3_list[@]}"
+    } | LC_ALL=C ble/bin/awk -v n="$n" -v start="$umin" -v initial="g${g:-0}" -v previous="g${gprev:-0}" '
+      $0=="L1" { section=1; i=0; next }
+      $0=="K" { section=2; i=0; next }
+      $0=="V" { section=3; i=0; next }
+      $0=="E" { section=4; next }
+      section==2 { keys[i++]=$0-start; next }
+      section==3 {
+        j=keys[i++]
+        if (0<=j && j<n) colors[j]="g" $0
+        next
+      }
+      section==4 {
+        if (NF==3) {
+          a=$1-start; b=$2-start
+          if (a<0) a=0
+          if (b>n) b=n
+          for (j=a; j<b; j++) colors[j]="g" $3
+        }
+        next
+      }
       {
         # Prefix colors to preserve exact 64-bit values in non-GNU awk.
         if ($0!="") {
