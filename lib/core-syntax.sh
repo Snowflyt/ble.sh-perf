@@ -169,7 +169,7 @@ _ble_syntax_TREE_WIDTH=5
 #--------------------------------------
 # ble/syntax/tree-enumerate proc
 # ble/syntax/tree-enumerate-children proc
-# ble/syntax/tree-enumerate-in-range beg end proc
+# ble/syntax/tree-enumerate-in-range [--uncolored] beg end proc
 
 function ble/syntax/tree-enumerate/.add-root-element {
   local wtype=$1 wlen=$2 tclen=$3 tplen=$4
@@ -320,8 +320,10 @@ function ble/syntax/tree-enumerate {
   ble/syntax/tree-enumerate/.impl "$@"
 }
 
-## @fn ble/syntax/tree-enumerate-in-range beg end proc
+## @fn ble/syntax/tree-enumerate-in-range [--uncolored] beg end proc
 ##   入れ子構造に従わず或る範囲内に登録されている節を列挙します。
+##   @param[in] --uncolored
+##     Visit only nodes that still need word coloring.
 ##   @param[in] beg,end
 ##   @param[in] proc
 ##     以下の変数を使用する関数を指定します。
@@ -329,6 +331,11 @@ function ble/syntax/tree-enumerate {
 ##     @var[in] node
 ##     @var[in] TE_i TE_nofs
 function ble/syntax/tree-enumerate-in-range {
+  local flag_uncolored=
+  if [[ $1 == --uncolored ]]; then
+    flag_uncolored=1
+    shift
+  fi
   local beg=$1 end=$2
   local proc=$3
   local -a node keys=("${!_ble_syntax_tree[@]}")
@@ -338,10 +345,12 @@ function ble/syntax/tree-enumerate-in-range {
     ((TE_i=keys[--index]+1))
     ((TE_i>=beg)) || break
     [[ ${_ble_syntax_tree[TE_i-1]} ]] || continue
+    # Coloring one argument may have already colored its entire command.
+    [[ $flag_uncolored && " ${_ble_syntax_tree[TE_i-1]} " != *' - '* ]] && continue
     ble/string#split-words node "${_ble_syntax_tree[TE_i-1]}"
-    local flagUpdateNode=
     for ((TE_nofs=0;TE_nofs<${#node[@]};TE_nofs+=_ble_syntax_TREE_WIDTH)); do
       local wtype=${node[TE_nofs]} wlen=${node[TE_nofs+1]} wattr=${node[TE_nofs+4]}
+      [[ $flag_uncolored && $wattr != - ]] && continue
       local wbeg=$((wlen<0?wlen:TE_i-wlen)) wend=$TE_i
       "${@:3}"
     done
@@ -7995,8 +8004,7 @@ function ble/highlight/layer:syntax/update-attribute-table {
 }
 
 function ble/highlight/layer:syntax/word/.update-attributes/.proc {
-  [[ $wtype =~ ^[0-9]+$ ]] || return 1
-  [[ ${node[TE_nofs+4]} == - ]] || return 1
+  [[ $wtype && ! ${wtype//[0-9]} ]] || return 1
 
   if ((wtype==CTX_CMDI||wtype==CTX_ARGI||wtype==CTX_ARGVI||wtype==CTX_ARGEI)); then
     local comp_line comp_point comp_words comp_cword tree_words
@@ -8029,7 +8037,7 @@ function ble/highlight/layer:syntax/word/.update-attributes {
     highlight_eval_opts=$highlight_eval_opts:timeout-carry
   fi
 
-  ble/syntax/tree-enumerate-in-range "$_ble_syntax_word_umin" "$_ble_syntax_word_umax" \
+  ble/syntax/tree-enumerate-in-range --uncolored "$_ble_syntax_word_umin" "$_ble_syntax_word_umax" \
     ble/highlight/layer:syntax/word/.update-attributes/.proc
 }
 

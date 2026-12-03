@@ -142,6 +142,20 @@ if [[ $1 == --worker ]]; then
       done
     done
 
+    # histdb also uses the range enumerator, including already colored words.
+    (
+      function collect-word {
+        [[ $wtype && ! ${wtype//[0-9]} ]] &&
+          ble/array#push collected_words "${_ble_syntax_text:wbeg:wlen}"
+      }
+      ble/syntax/initialize-vars
+      text='echo file $(echo dir) three'
+      update-line "$text" 0 "${#text}" 0
+      collected_words=()
+      ble/syntax/tree-enumerate-in-range 0 "${#text}" collect-word
+      declare -p collected_words
+    )
+
     # Truecolor flags are wider than the integer precision of ordinary AWK.
     # Use adjacent colors differing only in the bold bit.
     (
