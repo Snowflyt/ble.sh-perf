@@ -98,6 +98,32 @@ if [[ $1 == --worker ]]; then
       done
     done
 
+    # Truecolor flags are wider than the integer precision of ordinary AWK.
+    # Use adjacent colors differing only in the bold bit.
+    (
+      ble-color-setface syntax_quoted 'fg=#123456,bg=#abcdef'
+      ble-color-setface syntax_quotation 'fg=#123456,bg=#abcdef,bold'
+      ble-color-setface syntax_error 'fg=#abcdef,bg=#123456'
+      printf -v payload '%1000s' ''; payload=${payload// /x}
+      for text in "echo '$payload'" "echo '$payload" "echo '$payload' 中文 \"$payload\"" \
+        "echo ${payload//xxxxx/file }" $'echo \t中文\n'"$payload"; do (
+        ble/syntax/initialize-vars
+        update-line "$text" 0 "${#text}" 0
+        printf '%s\0' "$ret"
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
+          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+        new=${text:0:350}Z${text:350}
+        update-line "$new" 350 351 350
+        printf '%s\0' "$ret"
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
+          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+        update-line "$text" 350 350 351
+        printf '%s\0' "$ret"
+        declare -p _ble_highlight_layer_syntax1_table _ble_highlight_layer_syntax2_table \
+          _ble_highlight_layer_syntax3_table _ble_highlight_layer_syntax_buff
+      ); done
+    )
+
     for cols in 5 80; do
       for opts in '' relative; do (
         ble/syntax/initialize-vars
