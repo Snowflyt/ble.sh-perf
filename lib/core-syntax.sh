@@ -756,7 +756,10 @@ function ble/syntax/parse/word-cancel {
   local wlen=${word[1]} tplen=${word[3]}
   local wbegin=$((i-wlen))
   tchild=$((tplen<0?tplen:i-tplen))
-  ble/array#fill-range _ble_syntax_tree "$wbegin" "$i" ''
+  local key
+  for key in "${!_ble_syntax_tree[@]}"; do
+    ((key>=wbegin&&key<i)) && builtin unset -v '_ble_syntax_tree[key]'
+  done
 }
 
 # 入れ子構造の管理
@@ -5232,13 +5235,13 @@ function ble/syntax/vanishing-word/register {
   (((beg<=0)&&(beg=1)))
 
   ((end>=beg)) || return 0
-  local -a entries node
-  builtin eval 'entries=("${'"$tree_array"'[@]:tofs+beg-1:end-beg+1}")'
-  local IFS= entry
-  [[ ${entries[*]} ]] || return 0
-  local i nofs
-  for ((i=beg;i<=end;i++)); do
-    entry=${entries[i-beg]}
+  local -a keys node
+  builtin eval 'keys=("${!'"$tree_array"'[@]}")'
+  local key i nofs entry
+  for key in "${keys[@]}"; do
+    ((i=key-tofs+1,i<beg)) && continue
+    ((i>end)) && break
+    builtin eval 'entry=${'"$tree_array"'[key]}'
     [[ $entry ]] || continue
     ble/string#split-words node "$entry"
     for ((nofs=0;nofs<${#node[@]};nofs+=_ble_syntax_TREE_WIDTH)); do
@@ -5348,15 +5351,21 @@ function ble/syntax/parse/shift.nest {
 }
 
 function ble/syntax/parse/shift.impl2/.shift-until {
-  local limit=$1
-  while ((shift2_j>=limit)); do
+  local limit=$1 upper=$shift2_j
+  ((upper>=limit)) || return 0
+  while ((stat_pos>0)) && ((stat_keys[stat_pos-1]>=limit)); do
+    ((shift2_j=stat_keys[--stat_pos]))
+    ((shift2_j<=upper)) || continue
 #%if !release
     [[ $bleopt_syntax_debug ]] && _ble_syntax_stat_shift[shift2_j+shift]=1
 #%end
     ble/syntax/parse/shift.stat
-    ble/syntax/parse/shift.nest
-    ((shift2_j--))
   done
+  while ((nest_pos>0)) && ((nest_keys[nest_pos-1]>=limit)); do
+    ((shift2_j=nest_keys[--nest_pos]))
+    ((shift2_j<=upper)) && ble/syntax/parse/shift.nest
+  done
+  ((shift2_j=limit-1))
 }
 
 ## @fn ble/syntax/parse/shift.impl2/.proc1
@@ -5396,21 +5405,6 @@ function ble/syntax/parse/shift.impl2/.proc1 {
   fi
 }
 
-function ble/syntax/parse/shift.method1 {
-  # shift (shift は毎回やり切る。途中状態で抜けたりはしない)
-  local i j
-  for ((i=i2,j=j2;i<=iN;i++,j++)); do
-    # 注意: データの範囲
-    #   stat[i]   は i in [0,iN]
-    #   attr[i]   は i in [0,iN)
-    #   tree[i-1] は i in (0,iN]
-    local shift2_j=$j
-    ble/syntax/parse/shift.stat
-    ((j>0))  && ble/syntax/parse/shift.tree
-    ((i<iN)) && ble/syntax/parse/shift.nest
-  done
-}
-
 function ble/syntax/parse/shift.method2 {
 #%if !release
   [[ $bleopt_syntax_debug ]] && _ble_syntax_stat_shift=()
@@ -5418,6 +5412,8 @@ function ble/syntax/parse/shift.method2 {
 
   local iN=${#_ble_syntax_text} # tree-enumerate 起点は (古い text の長さ) である
   local shift2_j=$iN # proc1 に渡す変数
+  local -a stat_keys=("${!_ble_syntax_stat[@]}") nest_keys=("${!_ble_syntax_nest[@]}")
+  local stat_pos=${#stat_keys[@]} nest_pos=${#nest_keys[@]}
   ble/syntax/tree-enumerate ble/syntax/parse/shift.impl2/.proc1
   ble/syntax/parse/shift.impl2/.shift-until "$j2" # 未処理部分
 }
@@ -5427,13 +5423,14 @@ function ble/syntax/parse/shift.method2 {
 function ble/syntax/parse/shift.flat {
   local oldlen=${#_ble_syntax_text} updates
   [[ $_ble_syntax_lang == bash ]] && ((j2>0&&oldlen-j2>=256)) || return 1
-  ((${#_ble_syntax_nest[@]}==0)) || return 1
+  ((${#_ble_syntax_nest[@]}==0&&${#_ble_syntax_stat[@]}>=128)) || return 1
 
   # Only accept the flat, single-node format. The output is data, not shell
   # code; no input text is evaluated by Bash.
   updates=$(
     {
-      printf '%s\n' S "${_ble_syntax_stat[@]:j2}" T "${_ble_syntax_tree[@]:j2-1}"
+      printf '%s\n' S "${!_ble_syntax_stat[@]}" V "${_ble_syntax_stat[@]}" \
+        T "${!_ble_syntax_tree[@]}" V "${_ble_syntax_tree[@]}"
     } | LC_ALL=C ble/bin/awk -v start="$j2" -v last="$oldlen" \
       -v beg="$beg" -v end0="$end0" -v delta="$shift" '
       function offset(v, p,   b) {
@@ -5443,12 +5440,14 @@ function ble/syntax/parse/shift.flat {
         if (b<end0) return v-end0+b
         return v
       }
-      $0=="S" { kind="S"; p=start-1; next }
-      $0=="T" { if (kind!="S" || p!=last) exit 1; kind="T"; p=start-1; next }
+      /^[ST]$/ { kind=$0; values=0; i=0; count=0; next }
+      $0=="V" { values=1; i=0; next }
+      !values { keys[count++]=$0; next }
       {
-        p++
+        if (i>=count) exit 1
+        p=keys[i++]+(kind=="T")
+        if (p<start || NF==0) next
         if (p>last) exit 1
-        if (NF==0) next
         old=$0
         if (kind=="S") {
           if (NF!=8 || $4>=0 || $7!="none") exit 1
@@ -5461,7 +5460,7 @@ function ble/syntax/parse/shift.flat {
         } else exit 1
         if ($0!=old) print kind,p,$0
       }
-      END { if (kind!="T" || p!=last) exit 1 }
+      END { if (kind!="T" || i!=count) exit 1 }
     '
   ) || return 1
 
@@ -5482,7 +5481,6 @@ function ble/syntax/parse/shift {
   # ※shift==0 でも更新で消滅した部分を縮める必要があるので
   #   shift 実行する必要がある。
 
-  # ble/syntax/parse/shift.method1 # 直接探索
   if [[ $bleopt_syntax_debug ]] || ! ble/syntax/parse/shift.flat; then
     ble/syntax/parse/shift.method2 # tree-enumerate による skip
   fi
@@ -5519,15 +5517,23 @@ function ble/syntax/parse/determine-parse-range {
     (i2>iN)&&(i2=iN),
     j2=i2-shift))
 
-  if ((flagSeekStat)); then
-    # beg より前の最後の stat の位置まで戻る
-    local lookahead='stat[7]'
-    local -a stat
-    while ((i1>0)); do
-      if [[ ${_ble_syntax_stat[--i1]} ]]; then
-        ble/string#split-words stat "${_ble_syntax_stat[i1]}"
-        ((i1+lookahead<=beg)) && break
+  if ((flagSeekStat&&i1>0)); then
+    # Find the last checkpoint before the edit, then respect its lookahead.
+    local -a keys=("${!_ble_syntax_stat[@]}") stat
+    local lo=0 hi=${#keys[@]} mid
+    while ((lo<hi)); do
+      ((mid=(lo+hi)/2))
+      if ((keys[mid]<i1)); then
+        ((lo=mid+1))
+      else
+        ((hi=mid))
       fi
+    done
+    i1=0
+    while ((lo>0)); do
+      ((i1=keys[--lo]))
+      ble/string#split-words stat "${_ble_syntax_stat[i1]}"
+      ((i1+stat[7]<=beg)) && break
     done
   fi
 
@@ -5572,6 +5578,35 @@ function ble/syntax/parse/check-end {
 ##   @var  [in,out] _ble_syntax_word_umax
 ##     今回の呼出によって文法的な解釈の変更が行われた範囲を更新します。
 ##
+# Split off old records at the reparsing boundary. Tail indices are relative
+# to the end of the old edit, just as in the dense representation.
+function ble/syntax/parse/split-tail {
+  local table key
+  for table in stat tree nest attr; do
+    builtin eval '
+      for key in "${!_ble_syntax_'$table'[@]}"; do
+        ((key<i1)) && continue
+        if ((key>=j2)); then
+          tail_syntax_'$table'[key-j2]=${_ble_syntax_'$table'[key]}
+        fi
+        builtin unset -v "_ble_syntax_'$table'[key]"
+      done'
+  done
+}
+
+function ble/syntax/parse/join-tail {
+  local table key
+  for table in stat tree nest attr; do
+    builtin eval '
+      for key in "${!_ble_syntax_'$table'[@]}"; do
+        ((key>=i)) && builtin unset -v "_ble_syntax_'$table'[key]"
+      done
+      for key in "${!tail_syntax_'$table'[@]}"; do
+        ((key+i2>=i)) && _ble_syntax_'$table'[key+i2]=${tail_syntax_'$table'[key]}
+      done'
+  done
+}
+
 function ble/syntax/parse {
   local text=$1 iN=${#1}
   local opts=$2
@@ -5630,23 +5665,7 @@ function ble/syntax/parse {
 
   # 前回までに解析が終わっている部分 [0,i1), [i2,iN)
   local -a tail_syntax_stat tail_syntax_tree tail_syntax_nest tail_syntax_attr
-  tail_syntax_stat=("${_ble_syntax_stat[@]:j2:iN-i2+1}")
-  tail_syntax_tree=("${_ble_syntax_tree[@]:j2:iN-i2}")
-  tail_syntax_attr=("${_ble_syntax_attr[@]:j2:iN-i2}")
-
-  # Only nest openings have records; keep their character indices.
-  local ni
-  for ni in "${!_ble_syntax_nest[@]}"; do
-    ((ni<i1)) && continue
-    if ((ni>=j2)); then
-      tail_syntax_nest[ni-j2]=${_ble_syntax_nest[ni]}
-    fi
-    builtin unset -v '_ble_syntax_nest[ni]'
-  done
-  ble/array#reserve-prototype "$iN"
-  _ble_syntax_stat=("${_ble_syntax_stat[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 再開用データ
-  _ble_syntax_tree=("${_ble_syntax_tree[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 単語
-  _ble_syntax_attr=("${_ble_syntax_attr[@]::i1}" "${_ble_array_prototype[@]:i1:iN-i1}") # 文脈・色とか
+  ble/syntax/parse/split-tail
 
   ble/syntax:"$_ble_syntax_lang"/initialize-vars
 
@@ -5661,15 +5680,7 @@ function ble/syntax/parse {
     if ((i>=i2)) && [[ ${tail_syntax_stat[i-i2]} == "$sstat" ]]; then
       if ble/syntax/parse/nest-equals "$inest"; then
         # 前回の解析と同じ状態になった時 → 残りは前回の結果と同じ
-        _ble_syntax_stat=("${_ble_syntax_stat[@]::i}" "${tail_syntax_stat[@]:i-i2}")
-        _ble_syntax_tree=("${_ble_syntax_tree[@]::i}" "${tail_syntax_tree[@]:i-i2}")
-        for ni in "${!_ble_syntax_nest[@]}"; do
-          ((ni>=i)) && builtin unset -v '_ble_syntax_nest[ni]'
-        done
-        for ni in "${!tail_syntax_nest[@]}"; do
-          ((ni+i2>=i)) && _ble_syntax_nest[ni+i2]=${tail_syntax_nest[ni]}
-        done
-        _ble_syntax_attr=("${_ble_syntax_attr[@]::i}" "${tail_syntax_attr[@]:i-i2}")
+        ble/syntax/parse/join-tail
         break
       fi
     fi
@@ -5719,9 +5730,7 @@ function ble/syntax/parse {
   fi
 
 #%if !release
-  ble/util/assert \
-    '((${#_ble_syntax_stat[@]}==iN+1))' \
-    "unexpected array length #arr=${#_ble_syntax_stat[@]} (expected to be $iN), #proto=${#_ble_array_prototype[@]} should be >= $iN"
+  ble/util/assert '[[ ${_ble_syntax_stat[iN]} ]]' "missing terminal parser state at $iN"
 #%end
 }
 
@@ -7904,14 +7913,22 @@ function ble/highlight/layer:syntax/expand-attributes {
         ble/syntax/attr2g "$attr"
         printf '%s %s\n' "$attr" "$g"
       done
-      printf '%s\n' A "${_ble_syntax_attr[@]:begin:n}"
-    } | LC_ALL=C ble/bin/awk -v initial="g$initial" '
+      printf '%s\n' K "${!_ble_syntax_attr[@]}" V "${_ble_syntax_attr[@]}"
+    } | LC_ALL=C ble/bin/awk -v begin="$begin" -v n="$n" -v initial="g$initial" '
       NR==1 { default_color="g" $0; current=initial; next }
-      $0=="A" { attributes=1; next }
-      !attributes { face[$1]="g" $2; next }
-      {
-        if ($0!="") current=($0 in face ? face[$0] : default_color)
-        printf "%s%s", (i++ ? "\034" : ""), substr(current,2)
+      $0=="K" { section=1; i=0; next }
+      $0=="V" { section=2; i=0; next }
+      !section { face[$1]="g" $2; next }
+      section==1 { keys[i++]=$0-begin; next }
+      section==2 {
+        j=keys[i++]
+        if (0<=j && j<n && $0!="") attrs[j]=($0 in face ? face[$0] : default_color)
+      }
+      END {
+        for (i=0; i<n; i++) {
+          if (i in attrs) current=attrs[i]
+          printf "%s%s", (i ? "\034" : ""), substr(current,2)
+        }
       }
     '
   ) || return 1

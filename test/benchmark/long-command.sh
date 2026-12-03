@@ -74,7 +74,7 @@ if [[ $1 == --worker ]]; then
       'echo a <(bar b c) d' 'case x in a) echo b c;; esac'; do
       ble/syntax/initialize-vars
       ble/syntax/parse "$text" ''
-      for ((j=0;j<${#_ble_syntax_tree[@]};j++)); do
+      for j in "${!_ble_syntax_tree[@]}"; do
         [[ ${_ble_syntax_tree[j]} ]] || continue
         ble/string#split-words fields "${_ble_syntax_tree[j]}"
         for ((k=0;k<${#fields[@]};k+=_ble_syntax_TREE_WIDTH)); do
@@ -103,8 +103,8 @@ if [[ $1 == --worker ]]; then
         ble/syntax/parse "$text" ''
         changed=${text:0:pos}$replacement${text:pos+remove}
         ble/syntax/parse "$changed" '' "$pos" "$((pos+${#replacement}))" "$((pos+remove))"
-        dump-nonempty _ble_syntax_nest
-        declare -p _ble_syntax_stat _ble_syntax_tree _ble_syntax_attr \
+        for name in stat tree nest attr; do dump-nonempty "_ble_syntax_$name"; done
+        declare -p \
           _ble_syntax_word_umin _ble_syntax_word_umax _ble_syntax_vanishing_word_umin \
           _ble_syntax_vanishing_word_umax _ble_syntax_attr_umin _ble_syntax_attr_umax
       done
