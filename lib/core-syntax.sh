@@ -6570,46 +6570,59 @@ function ble/syntax:bash/extract-command-by-noderef {
 
   local ExprIsArgument='wtype==CTX_ARGI||wtype==CTX_ARGVI||wtype==CTX_ARGEI||wtype==ATTR_VAR'
 
-  # 自ノードの追加
-  local ret node wtype wlen wbeg wend wattr
+  local node wtype wlen
   ble/string#split-words node "${_ble_syntax_tree[i-1]}"
   wtype=${node[nofs]} wlen=${node[nofs+1]}
   [[ ! ${wtype//[0-9]} ]] && ((wtype==CTX_CMDI||ExprIsArgument)) || return 1
-  ble/array#push comp_words "${_ble_syntax_text:i-wlen:wlen}"
-  [[ $opts == *:treeinfo:* ]] &&
-    ble/array#push tree_words "$i:$nofs"
 
-  # 兄ノードの追加
-  ret=$i:$nofs
-  while
-    { [[ ${wtype//[0-9]} ]] || ((wtype!=CTX_CMDI)); } &&
-      ble/syntax/tree#previous-sibling "$ret" wvars
-  do
-    [[ ! ${wtype//[0-9]} ]] || continue
-    if ((wtype==CTX_CMDI||ExprIsArgument)); then
-      ble/array#push comp_words "${_ble_syntax_text:wbeg:wlen}"
-      [[ $opts == *:treeinfo:* ]] &&
-        ble/array#push tree_words "$ret"
+  # Follow the previous-sibling links. Each node only needs to be decoded once.
+  local p=$i q=$nofs tplen
+  local treeinfo=
+  [[ $opts == *:treeinfo:* ]] && treeinfo=1
+  while :; do
+    wtype=${node[q]} wlen=${node[q+1]}
+    if [[ ! ${wtype//[0-9]} ]] && ((wtype==CTX_CMDI||ExprIsArgument)); then
+      comp_words[${#comp_words[@]}]=${_ble_syntax_text:p-wlen:wlen}
+      [[ $treeinfo ]] && tree_words[${#tree_words[@]}]=$p:$q
+      ((wtype==CTX_CMDI)) && break
     fi
+    tplen=${node[q+3]}
+    ((tplen>=0&&p>tplen&&(tplen>0||q>0))) || break
+    ((p-=tplen,q=0))
+    ble/string#split-words node "${_ble_syntax_tree[p-1]}"
+    ((${#node[@]}>=_ble_syntax_TREE_WIDTH)) || break
   done
   ble/array#reverse comp_words
-  [[ $opts == *:treeinfo:* ]] &&
-    ble/array#reverse tree_words
-
-  # 現在位置 (comp_cword, comp_point)
+  [[ $treeinfo ]] && ble/array#reverse tree_words
   ((comp_cword=${#comp_words[@]}-1))
 
-  # 弟ノードの探索
-  ret=$i:$nofs
-  while ble/syntax/tree#next-sibling "$ret" wvars; do
-    [[ ! ${wtype//[0-9]} ]] || continue
-    ((wtype==CTX_CMDI)) && break
-    if ((ExprIsArgument)); then
-      ble/array#push comp_words "${_ble_syntax_text:wbeg:wlen}"
-      [[ $opts == *:treeinfo:* ]] &&
-        ble/array#push tree_words "$ret"
-    fi
-  done
+  # Scan forward once, keeping the last sibling's end position.
+  if ((nofs==0)); then
+    local iN=${#_ble_syntax_text} last=$i
+    for ((p=i+1;p<=iN;p++)); do
+      [[ ${_ble_syntax_tree[p-1]} ]] || continue
+      ble/string#split-words node "${_ble_syntax_tree[p-1]}"
+      q=${#node[@]}
+      while (((q-=_ble_syntax_TREE_WIDTH)>=0)); do
+        if ((last==p-node[q+2])); then
+          break 2
+        elif ((last==p-node[q+3])); then
+          wtype=${node[q]} wlen=${node[q+1]}
+          if [[ ! ${wtype//[0-9]} ]]; then
+            if ((wtype==CTX_CMDI)); then
+              break 2
+            elif ((ExprIsArgument)); then
+              comp_words[${#comp_words[@]}]=${_ble_syntax_text:p-wlen:wlen}
+              [[ $treeinfo ]] && tree_words[${#tree_words[@]}]=$p:$q
+            fi
+          fi
+          last=$p
+          ((q)) && break 2
+          break
+        fi
+      done
+    done
+  fi
 
   local IFS=$_ble_term_IFS
   comp_line="${comp_words[*]}"
@@ -7678,6 +7691,8 @@ function ble/progcolor/default {
   for ((i=1;i<${#comp_words[@]};i++)); do
     local ref=${tree_words[i]}
     [[ $ref ]] || continue
+    # A command may be revisited after editing just one argument.
+    [[ " ${_ble_syntax_tree[${ref%%:*}-1]} " == *' - '* ]] || continue
     local progcolor_iword=$i
     ble/progcolor/load-word-data "$ref"
     ble/progcolor/word:default
