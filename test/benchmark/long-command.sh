@@ -27,6 +27,8 @@ if [[ $1 == --worker ]]; then
       for text in \
         'echo file dir symlink broken executable . .. not-found _x -x 123' \
         'echo --flag=file file.txt ./file dir/file /dev/null' \
+        $'echo alpha\tbeta gamma --flag=foo foo+bar 123>file' \
+        'echo $(echo aa bb) cc dd' \
         'echo "$HOME" $USER ${USER} ~ /tmp' \
         'echo "a b" a\ b "日本語" café' \
         'echo a* [a-z] {a,b}' \
@@ -152,6 +154,13 @@ if [[ $1 == --worker ]]; then
         printf '%s\t%s\t%s\t' "$kind" "${#text}" "$sample"
         { time ble/syntax/highlight "$text" bash; } 2>&1
       done
+      if [[ $kind == words ]]; then
+        for ((sample=0;sample<3;sample++)); do
+          ble/syntax/initialize-vars
+          printf 'parse-words\t%s\t%s\t' "${#text}" "$sample"
+          { time ble/syntax/parse "$text" ''; } 2>&1
+        done
+      fi
     done
   done
   exit 0
