@@ -72,6 +72,30 @@ if [[ $1 == --worker ]]; then
       done
     done
 
+    # Compare the entire parser state after edits, not only the visible color.
+    printf -v payload '%100s' ''
+    words=${payload// /word }
+    payload=${payload// /x}
+    for text in "echo $words" "echo $words tail" "echo $words; echo $words" \
+      "echo $words | cat $words" "echo $words >foo $words" \
+      "echo $words \$(echo nested) $words" "echo '$payload' $words" \
+      "echo $words'quoted'" "echo $words\"unfinished" "echo $words café"; do
+      for edit in insert replace delete; do
+        case $edit in
+          insert) pos=6 replacement=X remove=0 ;;
+          replace) pos=19 replacement=Y remove=1 ;;
+          delete) pos=150 replacement= remove=1 ;;
+        esac
+        ble/syntax/initialize-vars
+        ble/syntax/parse "$text" ''
+        changed=${text:0:pos}$replacement${text:pos+remove}
+        ble/syntax/parse "$changed" '' "$pos" "$((pos+${#replacement}))" "$((pos+remove))"
+        declare -p _ble_syntax_stat _ble_syntax_tree _ble_syntax_nest _ble_syntax_attr \
+          _ble_syntax_word_umin _ble_syntax_word_umax _ble_syntax_vanishing_word_umin \
+          _ble_syntax_vanishing_word_umax _ble_syntax_attr_umin _ble_syntax_attr_umax
+      done
+    done
+
     for cols in 5 80; do
       for opts in '' relative; do (
         ble/syntax/initialize-vars
@@ -163,7 +187,7 @@ printf 'Bash %s, awk %s\n' "$BASH_VERSION" "$(command -v awk)"
 run baseline "$baseline" check > "$scratch/ref"
 run candidate "$candidate" check > "$scratch/got"
 cmp "$scratch/ref" "$scratch/got"
-printf 'PASS: identical highlight, command extraction and layout\n'
+printf 'PASS: identical highlight, AST, command extraction and layout\n'
 [[ ${3-} == --check-only ]] && exit 0
 for version in baseline candidate; do
   case $version in baseline) build=$baseline;; candidate) build=$candidate;; esac
