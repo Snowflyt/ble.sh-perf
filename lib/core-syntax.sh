@@ -727,7 +727,7 @@ function ble/syntax/parse/tree-append {
   ((tchild>=0&&(ochild=i-tchild)))
   ((tprev>=0&&(oprev=i-tprev)))
 
-  [[ $type =~ ^[0-9]+$ ]] && ble/syntax/parse/touch-updated-word "$i"
+  [[ $type && ! ${type//[0-9]} ]] && ble/syntax/parse/touch-updated-word "$i"
 
   # 追加する要素の数は _ble_syntax_TREE_WIDTH と一致している必要がある。
   _ble_syntax_tree[i-1]="$type $len $ochild $oprev - ${_ble_syntax_tree[i-1]}"
@@ -885,7 +885,9 @@ function ble/syntax/parse/touch-updated-word {
 #%if !release
   ble/util/assert "(($1>0))" "invalid word position $1"
 #%end
-  ble/syntax/wrange#update _ble_syntax_word_ "$1"
+  (($1>0)) || return 1
+  ((_ble_syntax_word_umin<0||_ble_syntax_word_umin>$1)) && _ble_syntax_word_umin=$1
+  ((_ble_syntax_word_umax<$1)) && _ble_syntax_word_umax=$1
 }
 
 #==============================================================================
@@ -4368,13 +4370,22 @@ function ble/syntax:bash/ctx-command/.check-word-begin {
 # コマンド・引数部分
 function ble/syntax:bash/ctx-command {
   # A complete ordinary argument cannot be a redirect, assignment, or expansion.
-  if ((ctx==CTX_ARGX&&wbegin<0)) && [[ $_ble_syntax_bash_histc12 == '!^' ]]; then
-    local rex=$'^([abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]+)([ \t]|$)'
+  if ((ctx==CTX_ARGX&&wbegin<0)) && [[ $_ble_syntax_bash_histc12 == '!^' && $tail != ["$_ble_term_IFS"]* ]]; then
+    local rex=$'^([abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]+)([ \t]+|$)'
     if [[ $tail =~ $rex ]]; then
-      local word=${BASH_REMATCH[1]}
-      ble/syntax/parse/word-push "$CTX_ARGI" "$i"
+      local word=${BASH_REMATCH[1]} spaces=${BASH_REMATCH[2]} start=$i
       ((_ble_syntax_attr[i]=CTX_ARGI,i+=${#word}))
-      ble/syntax/parse/word-pop
+      ble/syntax/parse/tree-append "$CTX_ARGI" "$start" -1 "$tchild"
+      ((wbegin=-1,wtype=-1,tchild=i))
+      ble/syntax/parse/nest-reset-tprev
+
+      # Consume horizontal whitespace without another parser dispatch.
+      # Keep the checkpoint, and never skip a possible incremental match.
+      if ((i<i2)) && [[ $spaces && ${text:i+${#spaces}:1} != $'\n' ]]; then
+        ble/syntax/parse/serialize-stat
+        _ble_syntax_stat[i]=$sstat
+        ((_ble_syntax_attr[i]=ctx,i+=${#spaces}))
+      fi
       return 0
     fi
   fi
@@ -5715,7 +5726,7 @@ function ble/syntax/parse {
     # nest-pop で CMDI/ARGI になる事もあるし、
     # また単語終端な文字でも FCTX が失敗する事もある (unrecognized な場合) ので、
     # (FCTX の中や直後ではなく) ここで単語終端をチェック
-    ble/syntax/parse/check-end
+    [[ ${_ble_syntax_context_end[ctx]} ]] && "${_ble_syntax_context_end[ctx]}"
   done
 #%if !release
   builtin unset -v debug_p1

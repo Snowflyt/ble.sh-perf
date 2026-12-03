@@ -125,6 +125,22 @@ if [[ $1 == --worker ]]; then
       done
     done
 
+    # Literal argument and whitespace fusion must preserve every checkpoint.
+    for text in $'echo one  two\tthree ' $'echo one \t\n echo two' \
+      $'echo one  \\\n two' 'echo $(echo one two) three four' \
+      $'cat <<EOF\nhello\nEOF\necho one  two' 'echo one  123>file'; do
+      for ((pos=5;pos<${#text};pos+=3)); do
+        ble/syntax/initialize-vars
+        ble/syntax/parse "$text" ''
+        for name in stat tree nest attr; do dump-nonempty "_ble_syntax_$name"; done
+        changed=${text:0:pos}$' \t'${text:pos+1}
+        ble/syntax/parse "$changed" '' "$pos" "$((pos+2))" "$((pos+1))"
+        for name in stat tree nest attr; do dump-nonempty "_ble_syntax_$name"; done
+        ble/syntax/parse "$text" '' "$pos" "$((pos+1))" "$((pos+2))"
+        for name in stat tree nest attr; do dump-nonempty "_ble_syntax_$name"; done
+      done
+    done
+
     # Truecolor flags are wider than the integer precision of ordinary AWK.
     # Use adjacent colors differing only in the bold bit.
     (
