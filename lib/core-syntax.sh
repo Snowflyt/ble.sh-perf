@@ -1590,9 +1590,12 @@ _ble_syntax_bash_simple_eval_timeout_carry=
 function ble/syntax:bash/simple-word/eval {
   [[ :$2: != *:count:* ]] && local count
 
-  local __ble_word_limit=
-  ble/string#match ":$2:" ':limit=([^:]*):' &&
-    ((__ble_word_limit=BASH_REMATCH[1]))
+  local __ble_word_limit= __ble_opts=:$2:
+  if [[ $__ble_opts == *:limit=* ]]; then
+    __ble_word_limit=${__ble_opts#*:limit=}
+    __ble_word_limit=${__ble_word_limit%%:*}
+    ((__ble_word_limit=__ble_word_limit))
+  fi
 
   # The result of a literal is cheaper to compute than to cache.
   if [[ $1 && $1 != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]* ]] &&
@@ -7100,7 +7103,7 @@ function ble/syntax/highlight/filetype {
     elif [[ -b $file ]]; then
       ((type=ATTR_FILE_BLK))
     fi
-  elif local rex='^https?://[^ ^`"<>\{|}]+$'; [[ $file =~ $rex ]]; then
+  elif [[ $file == http* ]] && { local rex='^https?://[^ ^`"<>\{|}]+$'; [[ $file =~ $rex ]]; }; then
     ((type=ATTR_FILE_URL))
   fi
   [[ $type ]]
@@ -7297,8 +7300,11 @@ function ble/progcolor/load-word-data {
 ## @fn ble/progcolor/set-wattr value
 ##   @var[in] TE_i TE_nofs node
 function ble/progcolor/set-wattr {
-  ble/syntax/urange#update color_ "$wbeg" "$wend"
-  ble/syntax/wrange#update _ble_syntax_word_ "$TE_i"
+  if ((0<=wbeg&&wbeg<wend)); then
+    ((color_umin<0||color_umin>wbeg)) && color_umin=$wbeg
+    ((color_umax<wend)) && color_umax=$wend
+  fi
+  ble/syntax/parse/touch-updated-word "$TE_i"
   node[TE_nofs+4]=$1
   local IFS=$_ble_term_IFS
   _ble_syntax_tree[TE_i-1]="${node[*]}"
@@ -7479,7 +7485,7 @@ function ble/progcolor/wattr#initialize {
 function ble/progcolor/wattr#setg {
   local pos=$1 g=$2
   local len=$((pos-wattr_pos))
-  ((len>0)) && ble/array#push wattr_buff "$len:$wattr_g"
+  ((len>0)) && wattr_buff[${#wattr_buff[@]}]=$len:$wattr_g
   wattr_pos=$pos
   wattr_g=$g
 }
@@ -7496,7 +7502,7 @@ function ble/progcolor/wattr#finalize {
   local wattr
   if ((${#wattr_buff[@]})); then
     local len=$((wend-wattr_pos))
-    ((len>0)) && ble/array#push wattr_buff \$:"$wattr_g"
+    ((len>0)) && wattr_buff[${#wattr_buff[@]}]=\$:$wattr_g
     wattr_pos=$wend
     wattr_g=d
     IFS=, builtin eval 'wattr="m${wattr_buff[*]}"'
@@ -7726,8 +7732,7 @@ function ble/progcolor/highlight-filename.wattr {
 }
 
 function ble/progcolor/@wattr {
-  [[ $wtype =~ ^[0-9]+$ ]] || return 1
-  [[ $wattr == - ]] || return 1
+  [[ $wattr == - && $wtype && ! ${wtype//[0-9]} ]] || return 1
   local "${_ble_syntax_progcolor_wattr_vars[@]/%/=}" # WA #D1570 checked
   ble/progcolor/wattr#initialize
 
@@ -7790,10 +7795,10 @@ function ble/progcolor/word:default/impl.wattr {
       #     配列要素についても変数代入の形式を抽出する様にしている。
       local ret
       ble/syntax:bash/find-rhs "$wtype" "$wbeg" "$wlen" element-assignment && p0=$ret
-    elif ((wtype==CTX_ARGI||wtype==CTX_ARGEI||wtype==CTX_VALI)) && { local rex='^[_a-zA-Z][_a-zA-Z0-9]*='; [[ $wtxt =~ $rex ]]; }; then
+    elif [[ $wtxt == *=* ]] && ((wtype==CTX_ARGI||wtype==CTX_ARGEI||wtype==CTX_VALI)) && { local rex='^[_a-zA-Z][_a-zA-Z0-9]*='; [[ $wtxt =~ $rex ]]; }; then
       # 変数代入形式の通常引数
       ((p0+=${#BASH_REMATCH}))
-    elif ble/progcolor/word:default/.is-option "$wtxt"; then
+    elif [[ $wtxt == -* ]] && ble/progcolor/word:default/.is-option "$wtxt"; then
       # --prefix= 等のオプション引数
       local rematch=$BASH_REMATCH rematch1=${BASH_REMATCH[1]}
       local ret; ble/color/face2g argument_option
@@ -8158,9 +8163,10 @@ function ble/highlight/layer:syntax/update-word-table {
     local wlen=${node[1]}
     local wbeg=$((TE_i-wlen)) wend=$TE_i
 
-    if [[ ${node[0]} =~ ^[0-9]+$ ]]; then
-      local attr=${node[4]}
-      ble/highlight/layer:syntax/word/.apply-attribute "$wbeg" "$wend" "$attr"
+    # The enclosing range has already been cleared. Only child nodes may
+    # need to erase a color applied by their parent.
+    if [[ ${node[4]} != d && ${node[0]} && ! ${node[0]//[0-9]} ]]; then
+      ble/highlight/layer:syntax/word/.apply-attribute "$wbeg" "$wend" "${node[4]}"
     fi
 
     local tclen=${node[2]}
