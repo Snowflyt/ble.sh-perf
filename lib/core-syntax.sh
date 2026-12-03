@@ -1412,6 +1412,13 @@ function ble/syntax:bash/simple-word/eval/.impl {
   ble/string#match ":$__ble_opts:" ':limit=([^:]*):' &&
     ((__ble_word_limit=BASH_REMATCH[1]))
 
+  # A bare ASCII word needs no shell expansion or user-variable restoration.
+  if [[ $__ble_word && $__ble_word != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]* ]] &&
+    [[ ! $__ble_word_limit || $__ble_word_limit -gt 0 ]]; then
+    __ble_ret=("$__ble_word")
+    return 0
+  fi
+
   # glob パターンを含む可能性がある時の処理 (Note: is-simple-noglob の
   # 判定で変数を参照するので、グローバル変数の復元よりも後で処理する必
   # 要がある)
