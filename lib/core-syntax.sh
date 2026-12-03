@@ -331,10 +331,13 @@ function ble/syntax/tree-enumerate {
 function ble/syntax/tree-enumerate-in-range {
   local beg=$1 end=$2
   local proc=$3
-  local -a node
-  local TE_i TE_nofs
-  for ((TE_i=end;TE_i>=beg;TE_i--)); do
-    ((TE_i>0)) && [[ ${_ble_syntax_tree[TE_i-1]} ]] || continue
+  local -a node keys=("${!_ble_syntax_tree[@]}")
+  local TE_i TE_nofs ret index
+  ble/syntax/.lower-bound "$end"
+  for ((index=ret;index>0;)); do
+    ((TE_i=keys[--index]+1))
+    ((TE_i>=beg)) || break
+    [[ ${_ble_syntax_tree[TE_i-1]} ]] || continue
     ble/string#split-words node "${_ble_syntax_tree[TE_i-1]}"
     local flagUpdateNode=
     for ((TE_nofs=0;TE_nofs<${#node[@]};TE_nofs+=_ble_syntax_TREE_WIDTH)); do
@@ -5238,9 +5241,10 @@ function ble/syntax/vanishing-word/register {
   ((end>=beg)) || return 0
   local -a keys node
   builtin eval 'keys=("${!'"$tree_array"'[@]}")'
-  local key i nofs entry
-  for key in "${keys[@]}"; do
-    ((i=key-tofs+1,i<beg)) && continue
+  local key i nofs entry ret
+  ble/syntax/.lower-bound "$((tofs+beg-1))"
+  for key in "${keys[@]:ret}"; do
+    ((i=key-tofs+1))
     ((i>end)) && break
     builtin eval 'entry=${'"$tree_array"'[key]}'
     [[ $entry ]] || continue
@@ -5521,15 +5525,8 @@ function ble/syntax/parse/determine-parse-range {
   if ((flagSeekStat&&i1>0)); then
     # Find the last checkpoint before the edit, then respect its lookahead.
     local -a keys=("${!_ble_syntax_stat[@]}") stat
-    local lo=0 hi=${#keys[@]} mid
-    while ((lo<hi)); do
-      ((mid=(lo+hi)/2))
-      if ((keys[mid]<i1)); then
-        ((lo=mid+1))
-      else
-        ((hi=mid))
-      fi
-    done
+    local ret lo
+    ble/syntax/.lower-bound "$i1"; lo=$ret
     i1=0
     while ((lo>0)); do
       ((i1=keys[--lo]))
@@ -5579,14 +5576,30 @@ function ble/syntax/parse/check-end {
 ##   @var  [in,out] _ble_syntax_word_umax
 ##     今回の呼出によって文法的な解釈の変更が行われた範囲を更新します。
 ##
+# The keys are sorted character positions, not dense array offsets.
+function ble/syntax/.lower-bound {
+  local lo=0 hi=${#keys[@]} mid
+  while ((lo<hi)); do
+    ((mid=(lo+hi)/2))
+    if ((keys[mid]<$1)); then
+      ((lo=mid+1))
+    else
+      ((hi=mid))
+    fi
+  done
+  ret=$lo
+}
+
 # Split off old records at the reparsing boundary. Tail indices are relative
 # to the end of the old edit, just as in the dense representation.
 function ble/syntax/parse/split-tail {
-  local table key
+  local table key ret
+  local -a keys
   for table in stat tree nest attr; do
     builtin eval '
-      for key in "${!_ble_syntax_'$table'[@]}"; do
-        ((key<i1)) && continue
+      keys=("${!_ble_syntax_'$table'[@]}")
+      ble/syntax/.lower-bound "$i1"
+      for key in "${keys[@]:ret}"; do
         if ((key>=j2)); then
           tail_syntax_'$table'[key-j2]=${_ble_syntax_'$table'[key]}
         fi
@@ -5596,14 +5609,19 @@ function ble/syntax/parse/split-tail {
 }
 
 function ble/syntax/parse/join-tail {
-  local table key
+  local table key ret
+  local -a keys
   for table in stat tree nest attr; do
     builtin eval '
-      for key in "${!_ble_syntax_'$table'[@]}"; do
-        ((key>=i)) && builtin unset -v "_ble_syntax_'$table'[key]"
+      keys=("${!_ble_syntax_'$table'[@]}")
+      ble/syntax/.lower-bound "$i"
+      for key in "${keys[@]:ret}"; do
+        builtin unset -v "_ble_syntax_'$table'[key]"
       done
-      for key in "${!tail_syntax_'$table'[@]}"; do
-        ((key+i2>=i)) && _ble_syntax_'$table'[key+i2]=${tail_syntax_'$table'[key]}
+      keys=("${!tail_syntax_'$table'[@]}")
+      ble/syntax/.lower-bound "$((i-i2))"
+      for key in "${keys[@]:ret}"; do
+        _ble_syntax_'$table'[key+i2]=${tail_syntax_'$table'[key]}
       done'
   done
 }
@@ -6695,8 +6713,11 @@ function ble/syntax:bash/extract-command-by-noderef {
 
   # Scan forward once, keeping the last sibling's end position.
   if ((nofs==0)); then
-    local iN=${#_ble_syntax_text} last=$i
-    for ((p=i+1;p<=iN;p++)); do
+    local iN=${#_ble_syntax_text} last=$i key ret
+    local -a keys=("${!_ble_syntax_tree[@]}")
+    ble/syntax/.lower-bound "$i"
+    for key in "${keys[@]:ret}"; do
+      ((p=key+1,p<=iN)) || break
       [[ ${_ble_syntax_tree[p-1]} ]] || continue
       ble/string#split-words node "${_ble_syntax_tree[p-1]}"
       q=${#node[@]}
