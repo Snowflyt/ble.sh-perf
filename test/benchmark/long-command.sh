@@ -45,6 +45,7 @@ if [[ $1 == --worker ]]; then
       done
     )
     for mode in default disabled zero; do
+      ble/syntax:bash/simple-word/eval/.cache-clear
       case $mode in
         default) bleopt highlight_filename=1 highlight_eval_word_limit=200 ;;
         disabled) bleopt highlight_filename= ;;

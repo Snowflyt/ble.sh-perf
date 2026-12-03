@@ -3,7 +3,7 @@
 ble-import lib/core-syntax
 ble-import lib/core-test
 
-ble/test/start-section 'ble/syntax' 30
+ble/test/start-section 'ble/syntax' 32
 
 (
   func=ble/syntax:bash/simple-word/evaluate-last-brace-expansion
@@ -40,6 +40,24 @@ ble/test/start-section 'ble/syntax' 30
   ble/test "$func '~/a/b/c'            ; $collect" ret="~ ~/a ~/a/b ~/a/b/c >>> $HOME $HOME/a $HOME/a/b $HOME/a/b/c"
   ble/test "$func '~/a/b/c' / after-sep; $collect" ret="~/ ~/a/ ~/a/b/ ~/a/b/c >>> $HOME/ $HOME/a/ $HOME/a/b/ $HOME/a/b/c"
   ble/test "$func '/x/y/z' / after-sep ; $collect" ret="/ /x/ /x/y/ /x/y/z >>> / /x/ /x/y/ /x/y/z"
+)
+
+# Changing the expansion limit must not reuse a truncated cached result.
+(
+  function test-expansion-limits {
+    local word=$1 limit count ret
+    ble/syntax:bash/simple-word/eval/.cache-clear
+    for limit in 0 3 0 3; do
+      ret=()
+      ble/syntax:bash/simple-word/eval "$word" "cached:count:limit=$limit"
+      ble/util/print "$count:${ret[*]}"
+    done
+  }
+
+  ble/test "test-expansion-limits 'a{b,c,d}'" \
+    stdout='0:' stdout='3:ab ac ad' stdout='0:' stdout='3:ab ac ad'
+  ble/test 'test-expansion-limits literal' \
+    stdout='0:' stdout='1:literal' stdout='0:' stdout='1:literal'
 )
 
 # Regression test for #698: nested brace contexts (e.g. "{{{") used to send
