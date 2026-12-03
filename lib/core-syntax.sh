@@ -7878,6 +7878,42 @@ function ble/highlight/layer:syntax/initialize-vars {
 }
 ble/highlight/layer:syntax/initialize-vars
 
+# The parser stores a new attribute only where its value changes.
+# Expand the sparse attributes using the current face mapping in one pass.
+function ble/highlight/layer:syntax/expand-attributes {
+  local begin=$1 n=$2 initial=$3 packed attr g
+  ((n>=256)) || return 1
+  ble/color/initialize-faces || return 1
+  packed=$(
+    {
+      ble/syntax/attr2g 0
+      printf '%s\n' "$g"
+      for attr in "${!_ble_syntax_attr2iface[@]}"; do
+        ble/syntax/attr2g "$attr"
+        printf '%s %s\n' "$attr" "$g"
+      done
+      printf '%s\n' A "${_ble_syntax_attr[@]:begin:n}"
+    } | LC_ALL=C ble/bin/awk -v initial="g$initial" '
+      NR==1 { default_color="g" $0; current=initial; next }
+      $0=="A" { attributes=1; next }
+      !attributes { face[$1]="g" $2; next }
+      {
+        if ($0!="") current=($0 in face ? face[$0] : default_color)
+        printf "%s%s", (i++ ? "\034" : ""), substr(current,2)
+      }
+    '
+  ) || return 1
+
+  local -a values
+  ble/string#split values "$_ble_term_FS" "$packed"
+  ((${#values[@]}==n)) || return 1
+  _ble_highlight_layer_syntax1_table=(
+    "${_ble_highlight_layer_syntax1_table[@]::begin}"
+    "${values[@]}"
+    "${_ble_highlight_layer_syntax1_table[@]:begin+n}")
+  return 0
+}
+
 function ble/highlight/layer:syntax/update-attribute-table {
   ble/highlight/layer/update/shift _ble_highlight_layer_syntax1_table
   if ((_ble_syntax_attr_umin>=0)); then
@@ -7887,12 +7923,14 @@ function ble/highlight/layer:syntax/update-attribute-table {
     ((_ble_syntax_attr_umin>0)) &&
       ((g=_ble_highlight_layer_syntax1_table[_ble_syntax_attr_umin-1]))
 
-    for ((i=_ble_syntax_attr_umin;i<_ble_syntax_attr_umax;i++)); do
-      if [[ ${_ble_syntax_attr[i]} ]]; then
-        ble/syntax/attr2g "${_ble_syntax_attr[i]}"
-      fi
-      _ble_highlight_layer_syntax1_table[i]=$g
-    done
+    if ! ble/highlight/layer:syntax/expand-attributes "$_ble_syntax_attr_umin" "$((_ble_syntax_attr_umax-_ble_syntax_attr_umin))" "$g"; then
+      for ((i=_ble_syntax_attr_umin;i<_ble_syntax_attr_umax;i++)); do
+        if [[ ${_ble_syntax_attr[i]} ]]; then
+          ble/syntax/attr2g "${_ble_syntax_attr[i]}"
+        fi
+        _ble_highlight_layer_syntax1_table[i]=$g
+      done
+    fi
 
     _ble_syntax_attr_umin=-1 _ble_syntax_attr_umax=-1
   fi
@@ -7990,7 +8028,16 @@ function ble/highlight/layer:syntax/update-word-table {
   _ble_syntax_vanishing_word_umin=-1 _ble_syntax_vanishing_word_umax=-1
 
   # (3) 色配列に登録
-  ble/highlight/layer:syntax/word/.apply-attribute 0 "$iN" d # clear word color
+  if ((color_umin>=0&&color_umax-color_umin>=256)); then
+    local clear_end=$((color_umax<iN?color_umax:iN))
+    ble/array#reserve-prototype "$((clear_end-color_umin))"
+    _ble_highlight_layer_syntax2_table=(
+      "${_ble_highlight_layer_syntax2_table[@]::color_umin}"
+      "${_ble_array_prototype[@]::clear_end-color_umin}"
+      "${_ble_highlight_layer_syntax2_table[@]:clear_end}")
+  else
+    ble/highlight/layer:syntax/word/.apply-attribute 0 "$iN" d # clear word color
+  fi
   local TE_i
   for ((TE_i=_ble_syntax_word_umax;TE_i>=_ble_syntax_word_umin;)); do
     if ((TE_i>0)) && [[ ${_ble_syntax_tree[TE_i-1]} ]]; then
@@ -8098,6 +8145,55 @@ function ble/highlight/layer:syntax/update-error-table {
   fi
 }
 
+# Compose the plain glyph slice and add SGR sequences only at color boundaries.
+# AWK handles the numeric tables, never the glyphs (which may contain controls).
+function ble/highlight/layer:syntax/render-runs {
+  local n=$((umax-umin+1)) transitions
+  ((n>=256&&LEVEL==1)) && [[ $player == plain ]] || return 1
+  transitions=$(
+    {
+      printf '%s\n' L1 "${_ble_highlight_layer_syntax1_table[@]:umin:n}" \
+        L2 "${_ble_highlight_layer_syntax2_table[@]:umin:n}" \
+        L3 "${_ble_highlight_layer_syntax3_table[@]:umin:n}"
+    } | LC_ALL=C ble/bin/awk -v n="$n" -v initial="g${g:-0}" -v previous="g${gprev:-0}" '
+      /^L[123]$/ { i=0; next }
+      {
+        # Prefix colors to preserve exact 64-bit values in non-GNU awk.
+        if ($0!="") {
+          if ($0 !~ /^(0|[1-9][0-9]*)$/) exit 1
+          colors[i]="g" $0
+        }
+        i++
+      }
+      END {
+        current=initial; prev=previous
+        for (i=0; i<n; i++) {
+          if (i in colors) current=colors[i]
+          if (current!=prev) print i,substr(current,2)
+          prev=current
+        }
+      }
+    '
+  ) || return 1
+
+  local -a glyphs
+  glyphs=("${_ble_highlight_layer_plain_buff[@]:umin:n}")
+  ble/array#reserve-prototype "$n"
+  glyphs=("${glyphs[@]}" "${_ble_array_prototype[@]::n-${#glyphs[@]}}")
+  local index color ret
+  while IFS=' ' read -r index color; do
+    [[ $index ]] || continue
+    ble/color/g2sgr "$color"
+    glyphs[index]=$ret${glyphs[index]}
+  done <<< "$transitions"
+
+  _ble_highlight_layer_syntax_buff=(
+    "${_ble_highlight_layer_syntax_buff[@]::umin}"
+    "${glyphs[@]}"
+    "${_ble_highlight_layer_syntax_buff[@]:umax+1}")
+  return 0
+}
+
 function ble/highlight/layer:syntax/update {
   local text=$1 player=$2
   local i iN=${#text}
@@ -8154,7 +8250,7 @@ function ble/highlight/layer:syntax/update {
     gprev=$g
   fi
 
-  if ((umin>=0)); then
+  if ((umin>=0)) && ! ble/highlight/layer:syntax/render-runs; then
     local ret
     for ((i=umin;i<=umax;i++)); do
       local ch=${_ble_highlight_layer_plain_buff[i]}
