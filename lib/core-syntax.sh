@@ -4360,6 +4360,18 @@ function ble/syntax:bash/ctx-command/.check-word-begin {
 
 # コマンド・引数部分
 function ble/syntax:bash/ctx-command {
+  # A complete ordinary argument cannot be a redirect, assignment, or expansion.
+  if ((ctx==CTX_ARGX&&wbegin<0)) && [[ $_ble_syntax_bash_histc12 == '!^' ]]; then
+    local rex=$'^([abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-]+)([ \t]|$)'
+    if [[ $tail =~ $rex ]]; then
+      local word=${BASH_REMATCH[1]}
+      ble/syntax/parse/word-push "$CTX_ARGI" "$i"
+      ((_ble_syntax_attr[i]=CTX_ARGI,i+=${#word}))
+      ble/syntax/parse/word-pop
+      return 0
+    fi
+  fi
+
 #%if !release
   if ble/syntax:bash/starts-with-delimiter-or-redirect; then
     ble/util/assert '
