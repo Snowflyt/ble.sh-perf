@@ -2634,6 +2634,22 @@ function ble/textmap#update/.wrap {
   ((y++,x=0))
 }
 
+# The matched run is printable ASCII, so byte indexing is sufficient even
+# when the command contains multibyte characters elsewhere.
+function ble/textmap#update/.ascii-run {
+  local LC_ALL=C run=$1 n=${#1} j cs changed
+  for ((j=0;j<n;j++,i++)); do
+    cs=${run:j:1}
+    if ((++x==cols)); then
+      changed=0
+      ble/textmap#update/.wrap
+      ((changed)) && ble/array#push _ble_textmap_ichg "$i"
+    fi
+    _ble_textmap_glyph[i]=$cs
+    _ble_textmap_pos[i+1]="$x $y 0"
+  done
+}
+
 ## @fn ble/textmap#update text [opts]
 ##   @param[in]     text
 ##   @param[in,opt] opts
@@ -2721,18 +2737,7 @@ function ble/textmap#update {
   local i extend
   for ((i=dbeg;i<iN;)); do
     if ble/util/isprint+ "${text:i}"; then
-      local w=${#BASH_REMATCH}
-      local n
-      for ((n=i+w;i<n;i++)); do
-        local cs=${text:i:1}
-        if ((++x==cols)); then
-          local changed=0
-          ble/textmap#update/.wrap
-          ((changed)) && ble/array#push _ble_textmap_ichg "$i"
-        fi
-        _ble_textmap_glyph[i]=$cs
-        _ble_textmap_pos[i+1]="$x $y 0"
-      done
+      ble/textmap#update/.ascii-run "$BASH_REMATCH"
       ble/unicode/GraphemeCluster/extend-ascii "$text" "$i"
     else
       local c w cs cb extend changed=0
