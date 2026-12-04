@@ -6681,6 +6681,97 @@ function ble/syntax/tree#next-sibling {
   return 1
 }
 
+# Collect command word references without expanding the text into arrays.
+# @arr[out] tree_words word_lengths
+# @var[out] comp_cword
+function ble/syntax:bash/collect-command-nodes {
+  local i=${1%%:*} nofs=0
+  [[ $1 == *:* ]] && nofs=${1#*:}
+
+  tree_words=() word_lengths=()
+  comp_cword=0
+
+  local ExprIsArgument='wtype==CTX_ARGI||wtype==CTX_ARGVI||wtype==CTX_ARGEI||wtype==ATTR_VAR'
+
+  local -a node
+  local wtype wlen IFS=$_ble_term_IFS flags=$-
+  set -f
+  node=( ${_ble_syntax_tree[i-1]} )
+  wtype=${node[nofs]} wlen=${node[nofs+1]}
+  if [[ ${wtype//[0-9]} ]] || ! ((wtype==CTX_CMDI||ExprIsArgument)); then
+    [[ $flags == *f* ]] || set +f
+    return 1
+  fi
+
+  # Follow the previous-sibling links. Each node only needs to be decoded once.
+  local p=$i q=$nofs tplen
+  while :; do
+    wtype=${node[q]} wlen=${node[q+1]}
+    if [[ ! ${wtype//[0-9]} ]] && ((wtype==CTX_CMDI||ExprIsArgument)); then
+      tree_words[${#tree_words[@]}]=$p:$q
+      word_lengths[${#word_lengths[@]}]=$wlen
+      ((wtype==CTX_CMDI)) && break
+    fi
+    tplen=${node[q+3]}
+    ((tplen>=0&&p>tplen&&(tplen>0||q>0))) || break
+    ((p-=tplen,q=0))
+    node=( ${_ble_syntax_tree[p-1]} )
+    ((${#node[@]}>=_ble_syntax_TREE_WIDTH)) || break
+  done
+  ble/array#reverse tree_words
+  ble/array#reverse word_lengths
+  ((comp_cword=${#tree_words[@]}-1))
+
+  # Scan forward once, keeping the last sibling's end position.
+  if ((nofs==0)); then
+    local iN=${#_ble_syntax_text} last=$i key ret
+    local -a keys=("${!_ble_syntax_tree[@]}")
+    ble/syntax/.lower-bound "$i"
+    for key in "${keys[@]:ret}"; do
+      ((p=key+1,p<=iN)) || break
+      [[ ${_ble_syntax_tree[p-1]} ]] || continue
+      node=( ${_ble_syntax_tree[p-1]} )
+      q=${#node[@]}
+      while (((q-=_ble_syntax_TREE_WIDTH)>=0)); do
+        if ((last==p-node[q+2])); then
+          break 2
+        elif ((last==p-node[q+3])); then
+          wtype=${node[q]} wlen=${node[q+1]}
+          if [[ ! ${wtype//[0-9]} ]]; then
+            if ((wtype==CTX_CMDI)); then
+              break 2
+            elif ((ExprIsArgument)); then
+              tree_words[${#tree_words[@]}]=$p:$q
+              word_lengths[${#word_lengths[@]}]=$wlen
+            fi
+          fi
+          last=$p
+          ((q)) && break 2
+          break
+        fi
+      done
+    done
+  fi
+
+  [[ $flags == *f* ]] || set +f
+  return 0
+}
+
+# Only command-specific chroma and option-context checks need the words.
+function ble/syntax:bash/materialize-command {
+  local j p len
+  comp_words=()
+  for ((j=0;j<${#tree_words[@]};j++)); do
+    p=${tree_words[j]%%:*} len=${word_lengths[j]}
+    comp_words[j]=${_ble_syntax_text:p-len:len}
+  done
+
+  local IFS=$_ble_term_IFS
+  comp_line="${comp_words[*]}"
+  local tmp="${comp_words[*]::comp_cword+1}"
+  comp_point=${#tmp}
+}
+
 ## @fn ble/syntax:bash/extract-command-by-noderef i[:nofs] [opts]
 ##   @param[in] i:nofs
 ##     単語を指定します。
@@ -6697,79 +6788,12 @@ function ble/syntax/tree#next-sibling {
 ##     カーソル位置は指定した単語の末尾にあると仮定します。
 ##
 function ble/syntax:bash/extract-command-by-noderef {
-  local i=${1%%:*} nofs=0 opts=:$2:
-  [[ $1 == *:* ]] && nofs=${1#*:}
-
-  # initialize output
-  comp_words=()
-  tree_words=()
-  comp_line=
-  comp_cword=0
-  comp_point=0
-
-  local ExprIsArgument='wtype==CTX_ARGI||wtype==CTX_ARGVI||wtype==CTX_ARGEI||wtype==ATTR_VAR'
-
-  local node wtype wlen
-  ble/string#split-words node "${_ble_syntax_tree[i-1]}"
-  wtype=${node[nofs]} wlen=${node[nofs+1]}
-  [[ ! ${wtype//[0-9]} ]] && ((wtype==CTX_CMDI||ExprIsArgument)) || return 1
-
-  # Follow the previous-sibling links. Each node only needs to be decoded once.
-  local p=$i q=$nofs tplen
-  local treeinfo=
-  [[ $opts == *:treeinfo:* ]] && treeinfo=1
-  while :; do
-    wtype=${node[q]} wlen=${node[q+1]}
-    if [[ ! ${wtype//[0-9]} ]] && ((wtype==CTX_CMDI||ExprIsArgument)); then
-      comp_words[${#comp_words[@]}]=${_ble_syntax_text:p-wlen:wlen}
-      [[ $treeinfo ]] && tree_words[${#tree_words[@]}]=$p:$q
-      ((wtype==CTX_CMDI)) && break
-    fi
-    tplen=${node[q+3]}
-    ((tplen>=0&&p>tplen&&(tplen>0||q>0))) || break
-    ((p-=tplen,q=0))
-    ble/string#split-words node "${_ble_syntax_tree[p-1]}"
-    ((${#node[@]}>=_ble_syntax_TREE_WIDTH)) || break
-  done
-  ble/array#reverse comp_words
-  [[ $treeinfo ]] && ble/array#reverse tree_words
-  ((comp_cword=${#comp_words[@]}-1))
-
-  # Scan forward once, keeping the last sibling's end position.
-  if ((nofs==0)); then
-    local iN=${#_ble_syntax_text} last=$i key ret
-    local -a keys=("${!_ble_syntax_tree[@]}")
-    ble/syntax/.lower-bound "$i"
-    for key in "${keys[@]:ret}"; do
-      ((p=key+1,p<=iN)) || break
-      [[ ${_ble_syntax_tree[p-1]} ]] || continue
-      ble/string#split-words node "${_ble_syntax_tree[p-1]}"
-      q=${#node[@]}
-      while (((q-=_ble_syntax_TREE_WIDTH)>=0)); do
-        if ((last==p-node[q+2])); then
-          break 2
-        elif ((last==p-node[q+3])); then
-          wtype=${node[q]} wlen=${node[q+1]}
-          if [[ ! ${wtype//[0-9]} ]]; then
-            if ((wtype==CTX_CMDI)); then
-              break 2
-            elif ((ExprIsArgument)); then
-              comp_words[${#comp_words[@]}]=${_ble_syntax_text:p-wlen:wlen}
-              [[ $treeinfo ]] && tree_words[${#tree_words[@]}]=$p:$q
-            fi
-          fi
-          last=$p
-          ((q)) && break 2
-          break
-        fi
-      done
-    done
-  fi
-
-  local IFS=$_ble_term_IFS
-  comp_line="${comp_words[*]}"
-  local tmp="${comp_words[*]::comp_cword+1}"
-  comp_point=${#tmp}
+  local -a word_lengths
+  comp_words=() tree_words=() comp_line= comp_cword=0 comp_point=0
+  ble/syntax:bash/collect-command-nodes "$1" || return 1
+  ble/syntax:bash/materialize-command
+  [[ :$2: == *:treeinfo:* ]] || tree_words=()
+  return 0
 }
 
 #==============================================================================
@@ -7436,6 +7460,10 @@ function ble/progcolor/stop-option#test {
 ##     ble/progcolor/stop-option#init によって初期化された値のキャッシュです。
 ##
 function ble/progcolor/is-option-context {
+  if ((${#comp_words[@]}==0&&${#tree_words[@]})); then
+    ble/syntax:bash/materialize-command
+  fi
+
   # 既にオプション停止位置が計算済みの場合
   if [[ ${progcolor_optctx[1]} ]]; then
     # Note: 等号は停止を引き起こした引数 -- 自体の時 (オプションとして有効)
@@ -7833,7 +7861,9 @@ function ble/progcolor/word:default {
 ##   @var[in,out] color_umin color_umax
 function ble/progcolor/default {
   local i "${_ble_syntax_progcolor_vars[@]/%/=}" # WA #D1570 checked
-  for ((i=1;i<${#comp_words[@]};i++)); do
+  local count=${#comp_words[@]}
+  ((count)) || count=${#tree_words[@]}
+  for ((i=1;i<count;i++)); do
     local ref=${tree_words[i]}
     [[ $ref ]] || continue
     # A command may be revisited after editing just one argument.
@@ -7881,11 +7911,13 @@ function ble/progcolor {
   local checked=" " processed=
   while ((1)); do
     if ble/is-function ble/cmdinfo/cmd:"$cmd"/chroma; then
+      ((${#comp_words[@]})) || ble/syntax:bash/materialize-command
       ble/progcolor/.compline-rewrite-command "$cmd" "${alias_args[@]}"
       ble/cmdinfo/cmd:"$cmd"/chroma "$opts"
       processed=1
       break
     elif [[ $cmd == */?* ]] && ble/is-function ble/cmdinfo/cmd:"${cmd##*/}"/chroma; then
+      ((${#comp_words[@]})) || ble/syntax:bash/materialize-command
       ble/progcolor/.compline-rewrite-command "${cmd##*/}" "${alias_args[@]}"
       ble/cmdinfo/cmd:"${cmd##*/}"/chroma "$opts"
       processed=1
@@ -8007,10 +8039,11 @@ function ble/highlight/layer:syntax/word/.update-attributes/.proc {
   [[ $wtype && ! ${wtype//[0-9]} ]] || return 1
 
   if ((wtype==CTX_CMDI||wtype==CTX_ARGI||wtype==CTX_ARGVI||wtype==CTX_ARGEI)); then
-    local comp_line comp_point comp_words comp_cword tree_words
-    if ble/syntax:bash/extract-command-by-noderef "$TE_i:$TE_nofs" treeinfo; then
-      local cmd=${comp_words[0]}
-      ble/progcolor "$cmd"
+    local comp_line comp_point comp_cword
+    local -a comp_words=() tree_words word_lengths
+    if ble/syntax:bash/collect-command-nodes "$TE_i:$TE_nofs"; then
+      local p=${tree_words[0]%%:*} len=${word_lengths[0]}
+      ble/progcolor "${_ble_syntax_text:p-len:len}"
       return 0
     fi
   fi

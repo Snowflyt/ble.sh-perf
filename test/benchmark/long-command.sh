@@ -101,6 +101,38 @@ if [[ $1 == --worker ]]; then
       done
     done
 
+    # Extraction must also work without treeinfo and with globbing disabled.
+    (
+      set -f
+      ble/syntax/initialize-vars
+      text='echo $(echo inner word) outer'
+      ble/syntax/parse "$text" ''
+      for j in "${!_ble_syntax_tree[@]}"; do
+        [[ ${_ble_syntax_tree[j]} ]] || continue
+        if ble/syntax:bash/extract-command-by-noderef "$((j+1)):0"; then
+          declare -p comp_words tree_words comp_line comp_point comp_cword
+        fi
+        [[ $- == *f* ]] || exit 1
+      done
+    )
+
+    # Custom chroma receives the same command and cursor context, even when
+    # invoked via an alias or an executable path.
+    (
+      shopt -s expand_aliases
+      alias perf-alias='perf-command --from-alias'
+      function ble/cmdinfo/cmd:perf-command/chroma {
+        declare -p comp_words tree_words comp_line comp_point comp_cword
+      }
+      for text in 'perf-command one two' 'perf-alias one two' \
+        './perf-command one "two words"' 'echo $(perf-command nested)' \
+        'declare -a items' 'echo -- -x' 'echo --flag=file -x' \
+        'echo "$HOME" --file=./file' 'echo -n file'; do
+        ble/syntax/highlight "$text" bash
+        printf '%s\0%s\0' "$text" "$ret"
+      done
+    )
+
     # Compare the entire parser state after edits, not only the visible color.
     printf -v payload '%100s' ''
     words=${payload// /word }
