@@ -7738,19 +7738,6 @@ function ble/progcolor/highlight-filename.wattr {
   local p0=$1 p1=$2
   if ((p0<p1)) && [[ $bleopt_highlight_filename ]]; then
     local wtxt=${text:p0:p1-p0}
-    # A literal basename has no path components to color separately.
-    if ((wtype==CTX_ARGI||wtype==CTX_ARGEI)) &&
-      [[ $wtxt != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-]* ]]; then
-      local ret count
-      if ble/syntax:bash/simple-word/eval "$wtxt" "count:$highlight_eval_opts"; then
-        local g
-        ble/syntax/highlight/getg-from-filename "$ret"
-        ble/progcolor/wattr#setg "$p0" "${g:-d}"
-        [[ $g ]] && ble/progcolor/wattr#setg "$p1" d
-        return 0
-      fi
-    fi
-
     local ret; ble/progcolor/highlight-filename/.detect-separated-path "$wtxt"; local ext=$?
     ((ext==148)) && return 148
     if ((ext==0)); then
@@ -7852,6 +7839,25 @@ function ble/progcolor/word:default/impl.wattr {
 }
 
 function ble/progcolor/word:default {
+  # A plain basename needs a single color, not a list of color ranges.
+  if [[ $wattr == - && $wtype && ! ${wtype//[0-9]} ]] &&
+    ((wtype==CTX_ARGI||wtype==CTX_ARGEI)); then
+    local wtxt=${text:wbeg:wlen}
+    if [[ $wtxt && $wtxt != -* && $wtxt != *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-]* ]]; then
+      if [[ ! $bleopt_highlight_filename ]]; then
+        ble/progcolor/set-wattr d
+        return 0
+      fi
+      local ret count
+      if ble/syntax:bash/simple-word/eval "$wtxt" "count:$highlight_eval_opts"; then
+        local g
+        ble/syntax/highlight/getg-from-filename "$ret"
+        ble/progcolor/set-wattr "${g:-d}"
+        return 0
+      fi
+    fi
+  fi
+
   ble/progcolor/@wattr ble/progcolor/word:default/impl.wattr
 }
 
