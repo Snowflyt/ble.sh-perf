@@ -1821,7 +1821,11 @@ function ble/highlight/layer:plain/update/.ascii {
 ## @fn ble/highlight/layer:<layerName>/update text pbuff
 function ble/highlight/layer:plain/update {
   if ((DMIN>=0)); then
-    ble/highlight/layer/update/shift _ble_highlight_layer_plain_buff
+    # The loop below overwrites the dirty range, so an extending tail
+    # needs neither placeholders nor relocation.
+    if ! ((DMAX0==${#_ble_highlight_layer_plain_buff[@]}&&DMAX>=DMAX0)); then
+      ble/highlight/layer/update/shift _ble_highlight_layer_plain_buff
+    fi
 
     local i text=$1 ch
     if ! ((DMAX-DMIN>=32)) || ! ble/highlight/layer:plain/update/.ascii; then

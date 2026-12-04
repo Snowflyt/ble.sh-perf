@@ -2717,19 +2717,21 @@ function ble/textmap#update {
   ble/util/assert '((dbeg<0||(dbeg<=dend&&dbeg<=dend0)))' "($dbeg $dend $dend0) <- ($_ble_textmap_dbeg $_ble_textmap_dend $_ble_textmap_dend0)"
 #%end
 
-  # shift cached data
-  ble/array#reserve-prototype "$iN"
+  # Only relocate records when there is a suffix to move or truncate.
   local -a old_pos old_ichg
   old_pos=("${_ble_textmap_pos[@]:dend0:iN-dend+1}")
   old_ichg=("${_ble_textmap_ichg[@]}")
-  _ble_textmap_pos=(
-    "${_ble_textmap_pos[@]::dbeg+1}"
-    "${_ble_array_prototype[@]::dend-dbeg}"
-    "${_ble_textmap_pos[@]:dend0+1:iN-dend}")
-  _ble_textmap_glyph=(
-    "${_ble_textmap_glyph[@]::dbeg}"
-    "${_ble_array_prototype[@]::dend-dbeg}"
-    "${_ble_textmap_glyph[@]:dend0:iN-dend}")
+  if ! ((dend==iN&&dend0==${#_ble_textmap_glyph[@]}&&dend>=dend0)); then
+    ble/array#reserve-prototype "$iN"
+    _ble_textmap_pos=(
+      "${_ble_textmap_pos[@]::dbeg+1}"
+      "${_ble_array_prototype[@]::dend-dbeg}"
+      "${_ble_textmap_pos[@]:dend0+1:iN-dend}")
+    _ble_textmap_glyph=(
+      "${_ble_textmap_glyph[@]::dbeg}"
+      "${_ble_array_prototype[@]::dend-dbeg}"
+      "${_ble_textmap_glyph[@]:dend0:iN-dend}")
+  fi
   _ble_textmap_ichg=()
 
   ble/urange#shift --prefix=_ble_textmap_ "$dbeg" "$dend" "$dend0"

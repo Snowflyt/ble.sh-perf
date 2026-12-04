@@ -234,6 +234,26 @@ if [[ $1 == --worker ]]; then
         update-line "$new" 250 251 250 "$cols" "$opts"
         printf '%s\0' "$ret"
         declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+
+        # Grow, replace, and shrink the tail, including grapheme extensions.
+        old=$new
+        for suffix in 'a b' $'\t\n' '中文' '👩‍💻' $'\u0301' '' ' '; do
+          n=${#old}
+          new=$old$suffix
+          update-line "$new" "$n" "${#new}" "$n" "$cols" "$opts"
+          printf '%s\0' "$ret"
+          declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+          declare -p _ble_highlight_layer_plain_buff
+          new=${new:0:n-1}xy
+          update-line "$new" "$((n-1))" "${#new}" "$((n+${#suffix}))" "$cols" "$opts"
+          printf '%s\0' "$ret"
+          declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+          declare -p _ble_highlight_layer_plain_buff
+          update-line "$old" "$((n-1))" "$n" "${#new}" "$cols" "$opts"
+          printf '%s\0' "$ret"
+          declare -p _ble_textmap_pos _ble_textmap_glyph _ble_textmap_ichg
+          declare -p _ble_highlight_layer_plain_buff
+        done
       ); done
     done
     exit 0
